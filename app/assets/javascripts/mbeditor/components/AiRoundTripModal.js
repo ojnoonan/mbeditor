@@ -230,7 +230,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var _patch = React.useState('');
   var patch = _patch[0];
   var setPatch = _patch[1];
-  var _apply = React.useState({ busy: false, error: null, files: null, checkedPatch: null, applied: false });
+  var _apply = React.useState({ busy: false, error: null, files: null, checkedPatch: null });
   var apply = _apply[0];
   var setApply = _apply[1];
 
@@ -395,7 +395,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     if (!file) return;
     file.text().then(function (text) {
       setPatch(text);
-      setApply({ busy: false, error: null, files: null, checkedPatch: null, applied: false });
+      setApply({ busy: false, error: null, files: null, checkedPatch: null });
     });
   };
 
@@ -405,15 +405,15 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
 
   var check = function () {
     var text = patch;
-    setApply({ busy: true, error: null, files: null, checkedPatch: null, applied: false });
+    setApply({ busy: true, error: null, files: null, checkedPatch: null });
     postPatch(text, true).then(function (resp) {
       var parsed = window.MbeditorPatchSelect.parse(resp.data.patch);
       setApply({
-        busy: false, error: null, files: resp.data.files, checkedPatch: text, applied: false,
+        busy: false, error: null, files: resp.data.files, checkedPatch: text,
         diff: resp.data.patch, parsed: parsed, sel: window.MbeditorPatchSelect.defaultSelection(parsed)
       });
     }, function (err) {
-      setApply({ busy: false, error: errorMessage(err), files: null, checkedPatch: null, applied: false });
+      setApply({ busy: false, error: errorMessage(err), files: null, checkedPatch: null });
     });
   };
 
@@ -434,8 +434,8 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       return;
     }
     setApply(Object.assign({}, apply, { busy: true, error: null }));
-    postPatch(window.MbeditorPatchSelect.build(apply.parsed, apply.sel), false).then(function (resp) {
-      setApply({ busy: false, error: null, files: resp.data.files, checkedPatch: null, applied: true });
+    postPatch(window.MbeditorPatchSelect.build(apply.parsed, apply.sel), false).then(function () {
+      onClose();
     }, function (err) {
       setApply(Object.assign({}, apply, { busy: false, error: errorMessage(err) }));
     });
@@ -516,14 +516,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     h('div', { className: 'ai-hint' }, summary)
   );
 
-  var filesList = apply.files && h('ul', { className: 'import-conflict-list ai-files' },
-    apply.files.map(function (f) {
-      return h('li', { key: f.path, title: f.path },
-        h('span', { className: 'ai-status ai-status-' + f.status }, f.status),
-        ' ' + (f.from ? f.from + ' -> ' : '') + f.path + '  +' + f.added + ' -' + f.removed);
-    }));
-
-  var previewing = !apply.applied && !!apply.diff && apply.checkedPatch === patch;
+  var previewing = !!apply.diff && apply.checkedPatch === patch;
 
   var applyPane = h('div', { className: 'ai-pane' },
     !previewing && h('p', { className: 'ai-hint' }, 'Paste the assistant\'s reply. Surrounding text and the code fence are ignored.'),
@@ -534,12 +527,10 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       onChange: function (e) { setPatch(e.target.value); }
     }),
     apply.error && h('pre', { className: 'ai-error' }, apply.error),
-    apply.applied && h('div', { className: 'ai-result' }, 'Applied ' + apply.files.length + ' file' + (apply.files.length === 1 ? '' : 's') + '.'),
     previewing && h('div', { className: 'ai-result' }, 'Check passed. Will change:',
       h('button', { type: 'button', className: 'ai-edit-diff', onClick: function () {
-        setApply({ busy: false, error: null, files: null, checkedPatch: null, applied: false });
+        setApply({ busy: false, error: null, files: null, checkedPatch: null });
       } }, 'Edit diff')),
-    apply.applied && filesList,
     previewing && h('div', { className: 'ai-diff' + (_ref.wrap ? ' ai-diff-wrap' : ''), tabIndex: 0, 'aria-label': 'Diff preview' },
       apply.parsed.map(function (f, i) {
         var s = apply.sel[i];
