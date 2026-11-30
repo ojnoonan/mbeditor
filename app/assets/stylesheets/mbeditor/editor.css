@@ -4140,13 +4140,14 @@ input.ide-model-graph-search[type="search"] {
   color: var(--ide-text-muted, #999); font-size: 13px; padding: 2px 10px; cursor: pointer;
 }
 .ai-tab.active { color: var(--ide-text, #ccc); border-bottom-color: var(--ide-accent, #0e639c); }
-.ai-pane { padding: 12px 16px; font-size: 12px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ai-pane { padding: 12px 16px; font-size: 12px; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
 .ai-hint { margin: 0 0 8px; color: var(--ide-text-muted, #999); }
 .ai-prompt { margin-bottom: 8px; }
 .ai-prompt-text { max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 12px; margin: 4px 0; }
 .ai-dir-list, .ai-dir-list li { list-style: none; margin: 0; }
 .ai-dir-list { padding-left: 16px; }
 .ai-pane > .ai-dir-list { padding-left: 0; flex: 1; min-height: 0; overflow-y: auto; }
+.ai-related .ai-dir-list { padding-left: 0; max-height: 30vh; overflow-y: auto; }
 .ai-dir-row { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
 .ai-dir-toggle { width: 16px; background: none; border: 0; color: inherit; cursor: pointer; padding: 0; font-size: 9px; }
 .ai-patch {
