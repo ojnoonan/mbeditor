@@ -4159,7 +4159,6 @@ input.ide-model-graph-search[type="search"] {
 .ai-error { margin-top: 8px; color: var(--ide-error, #f48771); white-space: pre-wrap; font-family: inherit; }
 .ai-result { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
 .ai-edit-diff { margin-left: auto; background: none; border: 0; color: var(--ide-accent, #4a8fd6); cursor: pointer; font-size: 12px; padding: 0; }
-.ai-files { margin-top: 4px; }
 .ai-file { display: block; margin-bottom: 8px; }
 .ai-status { font-weight: 600; text-transform: uppercase; font-size: 10px; margin-right: 4px; }
 .ai-status-created { color: #2ea043; }
