@@ -58,12 +58,28 @@ module Mbeditor
       end
     end
 
-    # "<name>-bundle.md" -> "<name>-bundle-K-of-N.md"
+    # Root entries and literal "dir/**/*" patterns the modal's picker leaves out.
+    def self.hidden_paths(root)
+      dirs = Array(Mbeditor.configuration.ai_bundle_exclude).filter_map { |pat| pat.to_s[%r{\A([\w./-]+)/\*\*(?:/\*)?\z}, 1] }
+      (dirs + Dir.children(root.to_s).select { |n| excluded?(n) }).uniq
+    rescue SystemCallError
+      []
+    end
+
+    # A name or branch as one filename-safe token: "/" and anything else odd
+    # becomes "-". Blank when nothing is left, so the caller falls back.
+    def self.filename_safe(str)
+      str.to_s.scrub.gsub(/[^\w.-]+/, "-").gsub(/\A[-.]+|[-.]+\z/, "")
+    end
+
+    STAMP = '\d{8}-\d{4}'
+
+    # "<name>-<branch>-<stamp>.md" -> "<name>-<branch>-<stamp>-K-of-N.md"
     def self.part_filename(filename, part, parts)
       filename.sub(/\.md\z/, "-#{part}-of-#{parts}.md")
     end
 
-    # "<name>-bundle.md" -> "<name>-bundle.zip"
+    # "<name>-<branch>-<stamp>.md" -> "<name>-<branch>-<stamp>.zip"
     def self.zip_filename(filename)
       filename.sub(/\.md\z/, ".zip")
     end
@@ -78,7 +94,7 @@ module Mbeditor
       BUNDLE = "/mnt/data/bundle.md"
       import glob, hashlib, os, re, shutil, subprocess, sys, zipfile
       if not os.path.exists(BUNDLE):
-          BUNDLE = max(glob.glob(glob.escape(BUNDLE.rpartition("-bundle")[0]) + "-bundle*") or [BUNDLE], key=os.path.getmtime)
+          BUNDLE = max(glob.glob(glob.escape(re.split(r"-\d{8}-\d{4}|\.(md|zip)$", BUNDLE)[0]) + "*") or [BUNDLE], key=os.path.getmtime)
       if BUNDLE.endswith(".zip"):
           with zipfile.ZipFile(BUNDLE) as z: texts = [z.read(n).decode("utf-8") for n in sorted(z.namelist())]
       else:
@@ -247,8 +263,13 @@ module Mbeditor
       Diff rules: git's own format only (`diff --git a/p b/p`, paths relative to the project root). Never use another patch format: no `*** Begin Patch`, no apply_patch, no `...` elisions, no line-number-only hunks. No prose inside the block.
     TEXT
 
-    def initialize(workspace_root)
+    # +name+ and +branch+ override the file name's parts (blank: the workspace
+    # folder and the current git branch); +timestamp+ false drops the stamp.
+    def initialize(workspace_root, name: nil, branch: nil, timestamp: true)
       @root = workspace_root.to_s.chomp("/")
+      @name = self.class.filename_safe(name).presence || self.class.filename_safe(File.basename(@root)).presence || "bundle"
+      @branch = self.class.filename_safe(branch).presence
+      @timestamp = timestamp
     end
 
     # The bundle's own header, minus the TASK: line and the branch line. +parts+
@@ -268,9 +289,11 @@ module Mbeditor
       "#{branch_line}#{header(parts)}TASK: "
     end
 
-    # Stamped once per instance, so a download's .md, .zip and part names agree.
+    # "<name>-<branch>-<stamp>.md", the branch and stamp parts dropped when
+    # absent. Stamped once per instance, so a download's .md, .zip and part
+    # names agree.
     def bundle_name
-      @bundle_name ||= "#{File.basename(@root)}-bundle-#{Time.now.strftime("%Y%m%d-%H%M")}.md"
+      @bundle_name ||= "#{[@name, file_branch, (Time.now.strftime("%Y%m%d-%H%M") if @timestamp)].compact.join("-")}.md"
     end
 
     # +full_paths+ are absolute, already through resolve_path. Returns
@@ -367,9 +390,22 @@ module Mbeditor
       [texty, skipped]
     end
 
-    # Any bundle saved in the workspace root: stamped, unstamped, "(1)" copies, .md or .zip.
+    # The branch in the file name: the override, else the current one (none on
+    # a detached HEAD or outside git).
+    def file_branch
+      return @file_branch if defined?(@file_branch)
+
+      current = GitService.current_branch(@root)
+      @file_branch = @branch || (current == "HEAD" ? nil : self.class.filename_safe(current).presence)
+    end
+
+    # Any bundle saved in the workspace root: "<name>-<branch>" (stamped or
+    # not), "<name>-<stamp>", or another branch's stamped one; "(1)" copies,
+    # .md or .zip. A plain "<name>-notes.md" is not one.
     def earlier_bundle?(name)
-      name.match?(/\A#{Regexp.escape(File.basename(@root))}-bundle[^\/]*\.(md|zip)\z/)
+      me = Regexp.escape(@name)
+      branch = file_branch ? "-#{Regexp.escape(file_branch)}(?:-#{STAMP})?|" : ""
+      name.match?(/\A#{me}(?:#{branch}-#{STAMP}|-[\w.-]+-#{STAMP})(?: \(\d+\))?\.(?:md|zip)\z/)
     end
 
     # Root *.md and docs/ are always offered, selected or not: they say what

@@ -78,7 +78,30 @@ module Mbeditor
       nil
     end
 
+    # The AI export's ticked folders, per workspace. Its own file: the client
+    # rewrites the workspace state wholesale on a timer, which would drop a key
+    # it does not know about. Nil until first saved (the modal then uses its
+    # defaults).
+    def read_ai_selection
+      dirs = locked_json_file(ai_selection_path).read["dirs"]
+      dirs.is_a?(Array) ? dirs.grep(String) : nil
+    rescue JSON::ParserError, Errno::ENOENT
+      nil
+    end
+
+    def write_ai_selection(dirs)
+      payload = { "dirs" => dirs }.to_json
+      raise PayloadTooLargeError, "State payload too large" if payload.bytesize > STATE_MAX_BYTES
+      file = locked_json_file(ai_selection_path)
+      file.with_lock { file.write(payload) }
+      nil
+    end
+
     private
+
+    def ai_selection_path
+      @root.join("tmp", "mbeditor_ai_selection.json")
+    end
 
     def locked_json_file(path)
       LockedJsonFile.new(path, lock_timeout: @lock_timeout, error_class: LockTimeoutError)

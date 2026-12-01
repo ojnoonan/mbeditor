@@ -35,10 +35,59 @@ module Mbeditor
 
       assert_response :success
       assert_equal "text/markdown", response.media_type
-      assert_match(/attachment; filename="#{File.basename(@workspace)}-bundle-\d{8}-\d{4}\.md"/, response.headers["Content-Disposition"])
+      assert_match(/attachment; filename="#{File.basename(@workspace)}-\d{8}-\d{4}\.md"/, response.headers["Content-Disposition"])
       assert_equal "2", response.headers["X-Mbeditor-Bundle-Files"]
       assert_equal response.body.bytesize.to_s, response.headers["X-Mbeditor-Bundle-Bytes"]
       assert_includes response.body, "=== FILE: lib/b.rb (1 lines) ==="
+    end
+
+    test "ai_bundle name, branch and timestamp params shape the file name" do
+      get "/mbeditor/ai_bundle", params: { paths: ["a.txt"], name: "my app", branch: "release/1.2", timestamp: "0" }
+
+      assert_match(/filename="my-app-release-1\.2\.md"/, response.headers["Content-Disposition"])
+    end
+
+    test "ai_bundle prompt names the file the same params would download" do
+      get "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["a.txt"], name: "proj", branch: "dev", timestamp: "0" }
+
+      assert_includes response.body, "`proj-dev.md` is a large source bundle"
+      assert_includes response.body, 'BUNDLE = "/mnt/data/proj-dev.md"'
+    end
+
+    test "ai_bundle never sends the default junk directories" do
+      FileUtils.mkdir_p(File.join(@workspace, "node_modules"))
+      File.write(File.join(@workspace, "node_modules", "x.js"), "JUNK\n")
+      get "/mbeditor/ai_bundle", params: { paths: ["node_modules", "a.txt"] }
+
+      assert_response :success
+      refute_includes response.body, "=== FILE: node_modules/"
+    end
+
+    test "ai_selection is nil before a save, then returns what was saved, with the hidden paths" do
+      FileUtils.mkdir_p(File.join(@workspace, "node_modules"))
+      get "/mbeditor/ai_selection"
+
+      assert_response :success
+      json = JSON.parse(response.body)
+      assert_nil json["dirs"]
+      assert_includes json["hidden"], "node_modules"
+      assert_includes json["hidden"], "public/assets"
+
+      post "/mbeditor/ai_selection", params: { dirs: ["lib", "a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :success
+      get "/mbeditor/ai_selection"
+      assert_equal %w[lib a.txt], JSON.parse(response.body)["dirs"]
+      assert File.exist?(File.join(@workspace, "tmp", "mbeditor_ai_selection.json"))
+
+      post "/mbeditor/ai_selection", params: { dirs: [] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      get "/mbeditor/ai_selection"
+      assert_equal [], JSON.parse(response.body)["dirs"]
+    end
+
+    test "saving the ai_selection needs the client header" do
+      post "/mbeditor/ai_selection", params: { dirs: ["lib"] }, as: :json
+
+      assert_response :forbidden
     end
 
     test "ai_bundle without split stays one md even when large" do
@@ -55,13 +104,13 @@ module Mbeditor
 
       assert_response :success
       assert_equal "application/zip", response.media_type
-      assert_match(/filename="#{name}-bundle-\d{8}-\d{4}\.zip"/, response.headers["Content-Disposition"])
+      assert_match(/filename="#{name}-\d{8}-\d{4}\.zip"/, response.headers["Content-Disposition"])
       assert_equal "2", response.headers["X-Mbeditor-Bundle-Parts"]
       assert_equal "2", response.headers["X-Mbeditor-Bundle-Files"]
       assert_equal "PK", response.body.b[0, 2]
-      stamp = response.headers["Content-Disposition"][/bundle-(\d{8}-\d{4})\.zip/, 1]
-      assert_includes response.body.b, "#{name}-bundle-#{stamp}-1-of-2.md".b
-      assert_includes response.body.b, "#{name}-bundle-#{stamp}-2-of-2.md".b
+      stamp = response.headers["Content-Disposition"][/-(\d{8}-\d{4})\.zip/, 1]
+      assert_includes response.body.b, "#{name}-#{stamp}-1-of-2.md".b
+      assert_includes response.body.b, "#{name}-#{stamp}-2-of-2.md".b
     end
 
     test "ai_bundle that fits is one md with Parts 1" do
@@ -75,7 +124,7 @@ module Mbeditor
       get "/mbeditor/ai_bundle", params: { paths: ["a.txt"], parts: 3, part: 2 }
 
       assert_response :success
-      assert_match(/-bundle-\d{8}-\d{4}\.md"/, response.headers["Content-Disposition"])
+      assert_match(/-\d{8}-\d{4}\.md"/, response.headers["Content-Disposition"])
     end
 
     test "ai_bundle prompt=1 with paths names the .md when the selection fits" do
@@ -84,7 +133,7 @@ module Mbeditor
       assert_response :success
       assert_equal "1", response.headers["X-Mbeditor-Bundle-Parts"]
       assert_equal "14", response.headers["X-Mbeditor-Bundle-Bytes"]
-      assert_match(/#{Regexp.escape(File.basename(@workspace))}-bundle-\d{8}-\d{4}\.md` is a large source bundle/, response.body)
+      assert_match(/#{Regexp.escape(File.basename(@workspace))}-\d{8}-\d{4}\.md` is a large source bundle/, response.body)
     end
 
     test "ai_bundle prompt=1 with paths names the one .zip when the selection splits" do
@@ -92,7 +141,7 @@ module Mbeditor
 
       assert_response :success
       assert_equal "2", response.headers["X-Mbeditor-Bundle-Parts"]
-      assert_match(/#{Regexp.escape(File.basename(@workspace))}-bundle-\d{8}-\d{4}\.zip` is a zip of 2 markdown parts/, response.body)
+      assert_match(/#{Regexp.escape(File.basename(@workspace))}-\d{8}-\d{4}\.zip` is a zip of 2 markdown parts/, response.body)
       refute_includes response.body, "Upload all"
     end
 
@@ -108,7 +157,7 @@ module Mbeditor
 
       assert_response :success
       assert_equal "text/plain", response.media_type
-      assert_match(/`#{Regexp.escape(File.basename(@workspace))}-bundle-\d{8}-\d{4}\.md` is a large source bundle/, response.body)
+      assert_match(/`#{Regexp.escape(File.basename(@workspace))}-\d{8}-\d{4}\.md` is a large source bundle/, response.body)
       assert response.body.end_with?("TASK: ")
       refute_includes response.body, "B = 1"
     end

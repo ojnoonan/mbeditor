@@ -13,7 +13,7 @@ module Mbeditor
     def teardown
       FileUtils.rm_rf(@dir)
       Mbeditor.configuration.excluded_paths = Configuration.new.excluded_paths
-      Mbeditor.configuration.ai_bundle_exclude = []
+      Mbeditor.configuration.ai_bundle_exclude = Configuration.new.ai_bundle_exclude
     end
 
     def put(rel, content)
@@ -128,19 +128,61 @@ module Mbeditor
     test "the bundle name carries one local date-time stamp per instance" do
       svc = AiBundleService.new(File.join(Dir.mktmpdir("mbeditor_stamp_"), "proj"))
 
-      assert_match(/\Aproj-bundle-\d{8}-\d{4}\.md\z/, svc.bundle_name)
+      assert_match(/\Aproj-\d{8}-\d{4}\.md\z/, svc.bundle_name)
       assert_equal svc.bundle_name, svc.bundle_name
       assert_equal svc.bundle_name.sub(/\.md\z/, ".zip"), AiBundleService.zip_filename(svc.bundle_name)
     end
 
+    test "the name is <name>-<branch>-<stamp>.md, the branch being the current one" do
+      git_repo("feature/x")
+
+      assert_match(/\A#{Regexp.escape(File.basename(@dir))}-feature-x-\d{8}-\d{4}\.md\z/, AiBundleService.new(@dir).bundle_name)
+    end
+
+    test "timestamp off gives the same name every time" do
+      git_repo("main")
+      name = AiBundleService.new(@dir, timestamp: false).bundle_name
+
+      assert_equal "#{File.basename(@dir)}-main.md", name
+      assert_equal "#{File.basename(@dir)}-main-1-of-2.md", AiBundleService.part_filename(name, 1, 2)
+    end
+
+    test "name and branch overrides are made filename-safe, blank ones fall back" do
+      git_repo("main")
+      svc = ->(**o) { AiBundleService.new(@dir, timestamp: false, **o).bundle_name }
+
+      assert_equal "my-app-release-1.2.md", svc.call(name: "my app", branch: "release/1.2")
+      assert_equal "a-b-c-main.md", svc.call(name: "../a/b\nc")
+      assert_equal "#{File.basename(@dir)}-main.md", svc.call(name: "///", branch: "")
+      assert_equal "#{File.basename(@dir)}-wip.md", svc.call(name: nil, branch: " wip ")
+    end
+
+    test "a detached HEAD or no repo leaves the branch part out" do
+      assert_equal "proj.md", AiBundleService.new(File.join(Dir.mktmpdir("mbeditor_nogit_"), "proj"), timestamp: false).bundle_name
+    end
+
     test "earlier bundles saved in the workspace root are not bundled again" do
       base = File.basename(@dir)
-      ["#{base}-bundle-20200101-0900.md", "#{base}-bundle-20200101-0900 (1).md", "#{base}-bundle-20200101-0900.zip",
-       "#{base}-bundle.md"].each { |n| put(n, "old\n") }
-      put("sub/#{base}-bundle-x.md", "keep\n")
+      git_repo("main")
+      ["#{base}-main-20200101-0900.md", "#{base}-main-20200101-0900 (1).md", "#{base}-main-20200101-0900.zip",
+       "#{base}-main.md", "#{base}-main (1).md", "#{base}-main.zip", "#{base}-other-20200101-0900.md",
+       "#{base}-20200101-0900.md", "#{base}-bundle-20200101-0900.md"].each { |n| put(n, "old\n") }
+      put("sub/#{base}-main.md", "keep\n")
+      put("#{base}-notes.md", "keep\n")
+      put("#{base}-main-notes.md", "keep\n")
       put("ok.txt", "hi\n")
 
-      assert_equal %W[ok.txt sub/#{base}-bundle-x.md].sort, files_in(build(".")[:data]).sort
+      assert_equal %W[ok.txt #{base}-main-notes.md #{base}-notes.md seed.txt sub/#{base}-main.md].sort, files_in(build(".")[:data]).sort
+    end
+
+    test "earlier bundles are recognised without a branch, and under an overridden name" do
+      put("proj-20200101-0900.md", "old\n")
+      put("proj-stuff-20200101-0900 (1).zip", "old\n")
+      put("ok.txt", "hi\n")
+      put("proj-plain.md", "keep\n")
+      svc = AiBundleService.new(@dir, name: "proj")
+
+      assert_equal %w[ok.txt proj-plain.md], files_in(svc.build([@dir])[:data]).sort
     end
 
     test "the prompt file is neither a FILE section nor an index entry" do
@@ -171,8 +213,8 @@ module Mbeditor
     test "prompt names the file, carries the shared snippet and rules, and ends with TASK" do
       prompt = prompt_for(1, "proj")
 
-      assert_match(/`proj-bundle-\d{8}-\d{4}\.md` is a large source bundle\. Do not open, read or print it directly\./, prompt)
-      assert_match(%r{BUNDLE = "/mnt/data/proj-bundle-\d{8}-\d{4}\.md"}, prompt)
+      assert_match(/`proj-\d{8}-\d{4}\.md` is a large source bundle\. Do not open, read or print it directly\./, prompt)
+      assert_match(%r{BUNDLE = "/mnt/data/proj-\d{8}-\d{4}\.md"}, prompt)
       assert_includes prompt, AiBundleService::UNPACK_SNIPPET.lines.drop(1).join
       assert_includes prompt, AiBundleService::DIFF_RULES
       assert_includes prompt, AiBundleService::PROTOCOL
@@ -219,6 +261,7 @@ module Mbeditor
     end
 
     test "third-party library files are counted in one line, not bundled or listed" do
+      Mbeditor.configuration.ai_bundle_exclude = [] # vendor/ would otherwise be "excluded by config"
       put("vendor/assets/javascripts/react.js", "lib\n")
       put("public/packs/app-1.js", "lib\n")
       put("public/vite-dev/a.js", "lib\n")
@@ -256,7 +299,7 @@ module Mbeditor
 
     test "docs are not duplicated when selected and the bundle's own name is left out" do
       put("README.md", "r\n")
-      put("#{File.basename(@dir)}-bundle.md", "old\n")
+      put("#{File.basename(@dir)}-20200101-0900.md", "old\n")
 
       assert_equal %w[README.md], build(".")[:data].scan(/^=== FILE: (\S+)/).flatten
     end
@@ -431,7 +474,7 @@ module Mbeditor
       seed_parts
       result = with_max_bytes(500) { build(".", split: true) }
       members = zip_members(result[:data])
-      name = "#{File.basename(@dir)}-bundle"
+      name = File.basename(@dir)
 
       assert_equal 2, result[:parts]
       assert_equal 5, result[:files]
@@ -487,17 +530,39 @@ module Mbeditor
     test "prompt for a selection that fits names the .md and says it is one file" do
       prompt = prompt_for(1, "proj")
 
-      assert_match(/`proj-bundle-\d{8}-\d{4}\.md` is a large source bundle/, prompt)
-      assert_match(%r{BUNDLE = "/mnt/data/proj-bundle-\d{8}-\d{4}\.md"}, prompt)
+      assert_match(/`proj-\d{8}-\d{4}\.md` is a large source bundle/, prompt)
+      assert_match(%r{BUNDLE = "/mnt/data/proj-\d{8}-\d{4}\.md"}, prompt)
     end
 
     test "prompt for a split names the one .zip, never several files" do
       prompt = prompt_for(2, "proj")
 
-      assert_match(/`proj-bundle-\d{8}-\d{4}\.zip` is a zip of 2 markdown parts/, prompt)
-      assert_match(%r{BUNDLE = "/mnt/data/proj-bundle-\d{8}-\d{4}\.zip"}, prompt)
+      assert_match(/`proj-\d{8}-\d{4}\.zip` is a zip of 2 markdown parts/, prompt)
+      assert_match(%r{BUNDLE = "/mnt/data/proj-\d{8}-\d{4}\.zip"}, prompt)
       refute_match(/of-2\.md|Upload all|once per part/, prompt)
       assert prompt.end_with?("\nTASK: ")
+    end
+
+    test "the default exclusions keep junk directories out, rooted at the workspace" do
+      %w[tmp/a.rb log/b.log vendor/c.rb node_modules/d.js storage/e coverage/f public/assets/g.js public/packs/h.js .bundle/i].each { |f| put(f, "JUNK\n") }
+      put("app/models/log/ok.rb", "ok\n")
+      put("keep.txt", "hi\n")
+      md = AiBundleService.new(@dir).build([@dir])[:data]
+
+      refute_includes md, "=== FILE: tmp/"
+      refute_includes md, "=== FILE: vendor/"
+      %w[log/b.log node_modules/d.js storage/e coverage/f public/assets/g.js public/packs/h.js .bundle/i].each do |f|
+        assert_includes md, "- #{f} skipped (excluded by config"
+      end
+      assert_equal %w[app/models/log/ok.rb keep.txt], md.scan(/^=== FILE: (\S+)/).flatten
+    end
+
+    test "hidden_paths lists the excluded directories and excluded root entries" do
+      Mbeditor.configuration.ai_bundle_exclude = ["tmp/**/*", "public/assets/**/*", "*.sql"]
+      put("dump.sql", "x\n")
+      put("keep.txt", "x\n")
+
+      assert_equal %w[tmp public/assets dump.sql].sort, AiBundleService.hidden_paths(@dir).sort
     end
 
     test "ai_bundle_exclude: basename glob matches at any depth and wins over an explicit tick" do
@@ -576,9 +641,9 @@ module Mbeditor
       snippet = markdown[/```python\n(.*?)```/m, 1]
 
       Dir.mktmpdir("mbeditor_glob_") do |sandbox|
-        File.binwrite(File.join(sandbox, "proj[1]-bundle-20200101-0900 (1).md"), markdown)
-        File.binwrite(File.join(sandbox, "other-bundle-20200101-0900.md"), "nope\n")
-        script = snippet.sub(/^BUNDLE = .*$/) { "BUNDLE = #{File.join(sandbox, "proj[1]-bundle-20990101-0000.md").inspect}" }
+        File.binwrite(File.join(sandbox, "proj[1]-main-20200101-0900 (1).md"), markdown)
+        File.binwrite(File.join(sandbox, "other-main-20200101-0900.md"), "nope\n")
+        script = snippet.sub(/^BUNDLE = .*$/) { "BUNDLE = #{File.join(sandbox, "proj[1]-main-20990101-0000.md").inspect}" }
         out, status = Open3.capture2e("python3", "-c", script, chdir: sandbox)
 
         assert status.success?, out

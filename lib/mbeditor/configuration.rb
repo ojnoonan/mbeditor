@@ -89,8 +89,10 @@ module Mbeditor
       # Workspace-relative globs never sent in an AI bundle, even when ticked or
       # inside a ticked folder (File.fnmatch? with FNM_PATHNAME | FNM_DOTMATCH |
       # FNM_EXTGLOB). A pattern without "/" matches the basename at any depth.
-      # Adds to the built-in secret list and never loosens it.
-      @ai_bundle_exclude = []
+      # Adds to the built-in secret list and never loosens it. The default keeps
+      # junk directories out of every bundle (and out of the export picker);
+      # "dir/**/*" is rooted at the workspace, so app/models/log is untouched.
+      @ai_bundle_exclude = %w[tmp log vendor node_modules storage coverage public/assets public/packs .bundle].map { |d| "#{d}/**/*" }
       @js_syntax_check = :auto # save-time babel parse check via host mini_racer + babel-standalone; false disables
       @js_scope_lint   = true  # save-time undeclared-identifier warnings (needs js_syntax_check active); false disables
       @babel_standalone_path = nil # explicit path to babel-standalone JS; nil auto-detects via the asset pipeline

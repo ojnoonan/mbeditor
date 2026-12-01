@@ -17,6 +17,18 @@ module Mbeditor
         assert_equal({}, service.read_state)
       end
     end
+    test "ai selection is nil until saved, then round-trips per workspace, empty included" do
+      Dir.mktmpdir do |dir|
+        service = EditorStateService.new(Pathname.new(dir))
+        assert_nil service.read_ai_selection
+        service.write_ai_selection(%w[app Gemfile])
+        assert_equal %w[app Gemfile], EditorStateService.new(Pathname.new(dir)).read_ai_selection
+        service.write_ai_selection([])
+        assert_equal [], service.read_ai_selection
+        assert_equal({}, service.read_state)
+      end
+    end
+
     test "write_state / read_state round-trips data" do
       Dir.mktmpdir do |dir|
         service = EditorStateService.new(Pathname.new(dir))
