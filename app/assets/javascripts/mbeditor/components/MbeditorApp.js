@@ -6850,6 +6850,7 @@ var MbeditorApp = function MbeditorApp() {
       treeData: treeData,
       wrap: !!editorPrefs.aiDiffWrap,
       editorPrefs: editorPrefs,
+      setEditorPrefs: setEditorPrefs,
       onWrapChange: function (on) { setEditorPrefs(function (p) { return _extends({}, p, { aiDiffWrap: on }); }); },
       onClose: function () { setShowAiModal(false); }
     }),

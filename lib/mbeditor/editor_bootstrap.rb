@@ -157,14 +157,14 @@ module Mbeditor
                 });
               }
               // Whitespace marks default to a faint tint in every theme. Give
-              // each theme, built-in ones included, one bright mark colour;
+              // each theme, built-in ones included, one muted grey mark colour;
               // inherit:true keeps everything else as it was.
               if (window.monaco) {
                 var wsLight = { 'vs': 1, 'hc-light': 1 };
                 var baseOf = function(id) { var t = window.MBEDITOR_CUSTOM_THEMES && window.MBEDITOR_CUSTOM_THEMES[id]; return t ? t.base : id; };
                 ['vs', 'vs-dark', 'hc-black', 'hc-light'].concat(Object.keys(window.MBEDITOR_CUSTOM_THEMES || {})).forEach(function(id) {
                   var def = Object.assign({ base: baseOf(id), inherit: true, rules: [] }, window.MBEDITOR_CUSTOM_THEMES && window.MBEDITOR_CUSTOM_THEMES[id]);
-                  def.colors = Object.assign({}, def.colors, { 'editorWhitespace.foreground': wsLight[def.base] ? '#9a3412' : '#e5c07b' });
+                  def.colors = Object.assign({}, def.colors, { 'editorWhitespace.foreground': wsLight[def.base] ? '#a0a4ab' : '#6b717d' });
                   window.monaco.editor.defineTheme(id, def);
                 });
               }

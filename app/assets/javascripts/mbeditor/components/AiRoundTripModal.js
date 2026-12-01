@@ -193,6 +193,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var treeData = _ref.treeData || [];
   var onClose = _ref.onClose;
   var prefs = _ref.editorPrefs || {};
+  var setPrefs = _ref.setEditorPrefs;
   var remember = prefs.rememberAiSelection !== false;
 
   var _tab = React.useState('export');
@@ -224,6 +225,17 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var promptInfo = _prompt[0];
   var setPromptInfo = _prompt[1];
 
+  // The editable guidance text (null until loaded) and a counter that makes
+  // the preview refetch once a save has landed.
+  var _ptext = React.useState(null);
+  var promptText = _ptext[0];
+  var setPromptText = _ptext[1];
+  var _prev = React.useState(0);
+  var promptRev = _prev[0];
+  var setPromptRev = _prev[1];
+  var saveTimer = React.useRef(null);
+  var pendingText = React.useRef(null);
+
   var _patch = React.useState('');
   var patch = _patch[0];
   var setPatch = _patch[1];
@@ -248,6 +260,28 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       if (!cancelled) setDirs(aiRailsDefaults(treeData, []));
     });
     return function () { cancelled = true; };
+  }, []);
+
+  var flushPrompt = function () {
+    clearTimeout(saveTimer.current);
+    var text = pendingText.current;
+    if (text === null) return;
+    pendingText.current = null;
+    axios.post(window.mbeditorBasePath() + '/ai_prompt', { text: text }).then(function () {
+      setPromptRev(function (n) { return n + 1; });
+    }, function () { /* the preview keeps showing the last saved prompt */ });
+  };
+  var editPrompt = function (text) {
+    setPromptText(text);
+    pendingText.current = text;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(flushPrompt, 500);
+  };
+  React.useEffect(function () {
+    axios.get(window.mbeditorBasePath() + '/ai_prompt').then(function (resp) {
+      if (pendingText.current === null) setPromptText(resp.data.text);
+    }, function () { /* the textarea stays disabled */ });
+    return flushPrompt;
   }, []);
 
   var persist = function (next) {
@@ -298,7 +332,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       });
     }, 300);
     return function () { cancelled = true; clearTimeout(timer); };
-  }, [selectionKey, loaded]);
+  }, [selectionKey, loaded, promptRev]);
 
   var errorMessage = function (err) {
     return (err && err.response && err.response.data && err.response.data.error) || (err && err.message) || 'Request failed';
@@ -395,12 +429,6 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     }
   };
 
-  var copyPrompt = function () {
-    navigator.clipboard.writeText(promptInfo.text).then(function () {
-      setExp(Object.assign({}, idle, { notice: 'Prompt copied. Fill in the TASK line after pasting.' }));
-    }, copyFailed);
-  };
-
   var loadPatchFile = function (e) {
     var file = e.target.files && e.target.files[0];
     e.target.value = '';
@@ -492,10 +520,16 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     h('p', { className: 'ai-hint' }, 'Pick what the assistant should see. Upload the file to the chat, then paste the prompt with it.'),
     h('details', { className: 'ai-prompt' },
       h('summary', null, 'Prompt to paste'),
-      h('pre', { className: 'ai-prompt-text' }, promptInfo && promptInfo.text || ''),
-      h('button', {
-        type: 'button', className: 'import-conflict-btn', disabled: !promptInfo || !promptInfo.text, onClick: copyPrompt
-      }, 'Copy')),
+      h('textarea', {
+        className: 'ai-prompt-text', rows: 8, spellCheck: false, disabled: promptText === null,
+        value: promptText === null ? '' : promptText, onChange: function (e) { editPrompt(e.target.value); }
+      })),
+    h('label', { className: 'ai-hint' }, 'File name ',
+      h('input', {
+        type: 'text', value: prefs.aiBundleName || '', placeholder: 'project folder name',
+        title: 'First part of the export file name. Blank uses the project folder name',
+        onChange: function (e) { var v = e.target.value; setPrefs(function (p) { return Object.assign({}, p, { aiBundleName: v }); }); }
+      })),
     h(AiRelatedPicker, { onAdd: addPaths, treeData: treeData }),
     h('button', {
       type: 'button', className: 'import-conflict-btn', disabled: !loaded, style: { alignSelf: 'flex-start' },

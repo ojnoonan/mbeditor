@@ -84,6 +84,34 @@ module Mbeditor
       assert_equal [], JSON.parse(response.body)["dirs"]
     end
 
+    test "ai_prompt returns the default, saves to tmp, and serves the saved text in the prompt" do
+      get "/mbeditor/ai_prompt"
+
+      assert_equal AiBundleService::DEFAULT_INSTRUCTIONS, JSON.parse(response.body)["text"]
+
+      post "/mbeditor/ai_prompt", params: { text: "- Mine.\n" }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :success
+      get "/mbeditor/ai_prompt"
+      assert_equal "- Mine.", JSON.parse(response.body)["text"]
+      assert_equal "- Mine.\n", File.read(File.join(@workspace, "tmp", "mbeditor-ai-prompt.md"))
+      refute File.exist?(File.join(@workspace, "docs"))
+
+      get "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["a.txt"] }
+      assert_includes response.body, "- Mine."
+    end
+
+    test "ai_prompt rejects an oversized or non-string text and needs the client header" do
+      post "/mbeditor/ai_prompt", params: { text: "x" * (AiBundleService::MAX_PROMPT_BYTES + 1) }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :content_too_large
+
+      post "/mbeditor/ai_prompt", params: { text: ["a"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :unprocessable_content
+
+      post "/mbeditor/ai_prompt", params: { text: "hi" }, as: :json
+      assert_response :forbidden
+      refute File.exist?(File.join(@workspace, "tmp", "mbeditor-ai-prompt.md"))
+    end
+
     test "saving the ai_selection needs the client header" do
       post "/mbeditor/ai_selection", params: { dirs: ["lib"] }, as: :json
 

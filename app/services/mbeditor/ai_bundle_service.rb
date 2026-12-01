@@ -227,10 +227,12 @@ module Mbeditor
     NO_SANDBOX = "With no sandbox, use the index below to pick files, and read only those between their " \
                  "`=== FILE: <path>` and `=== END FILE: <path> ===` lines."
 
-    # The editable part of the prompt: seeded into the workspace on first use,
-    # then read back verbatim. The unpack snippet, PROTOCOL, STOP and branch
-    # lines stay generated because they must stay correct.
-    PROMPT_FILE = "docs/mbeditor-ai-prompt.md"
+    # The editable part of the prompt, kept in tmp (never seeded into the
+    # project) and read back verbatim. The unpack snippet, PROTOCOL, STOP and
+    # branch lines stay generated because they must stay correct.
+    PROMPT_FILE = "tmp/mbeditor-ai-prompt.md"
+    # Read when PROMPT_FILE is absent: where earlier releases kept the text.
+    LEGACY_PROMPT_FILE = "docs/mbeditor-ai-prompt.md"
     MAX_PROMPT_BYTES = 64 * 1024
     # The minimal-code bullet is condensed from the ponytail skill (MIT).
     DEFAULT_INSTRUCTIONS = <<~'TEXT'.chomp
@@ -244,8 +246,8 @@ module Mbeditor
       - Reply format: the patch (pasted or downloaded, per step 5), then at most 3 one-line bullets (tests updated, tests suggested, dead code found, anything I must know). No restating the task, no walkthrough, no summary, no pasted code outside the patch.
     TEXT
 
-    # Exactly what every earlier release seeded into PROMPT_FILE. A file still
-    # equal to it was never edited, so it is upgraded to DEFAULT_INSTRUCTIONS.
+    # Exactly what every earlier release seeded into LEGACY_PROMPT_FILE. Text
+    # still equal to it was never edited, so it reads as DEFAULT_INSTRUCTIONS.
     LEGACY_DEFAULT = <<~'TEXT'.chomp
       Then:
       - Find code with `grep -rn` and `sed -n 'A,Bp'`. Print only the lines you need.
@@ -338,24 +340,28 @@ module Mbeditor
       { data: data, parts: docs.length, files: files, bytes: docs.sum(&:bytesize) }
     end
 
+    # The editable guidance: PROMPT_FILE, else the legacy docs file, else the
+    # default. Never writes.
+    def instructions
+      text = read_prompt(PROMPT_FILE) || read_prompt(LEGACY_PROMPT_FILE)
+      text.nil? || text.empty? || text.delete_prefix("\uFEFF").gsub("\r\n", "\n") == LEGACY_DEFAULT ? DEFAULT_INSTRUCTIONS : text
+    end
+
+    # The only write: PROMPT_FILE under tmp.
+    def save_instructions(text)
+      raise LimitExceededError, "Prompt is over #{MAX_PROMPT_BYTES / 1024} KB" if text.bytesize > MAX_PROMPT_BYTES
+
+      path = File.join(@root, PROMPT_FILE)
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, text)
+    end
+
     private
 
-    # Seeds the default on first use. A write failure (read-only FS) just means
-    # the default text is used, unedited.
-    def instructions
-      path = File.join(@root, PROMPT_FILE)
-      unless File.exist?(path)
-        FileUtils.mkdir_p(File.dirname(path))
-        File.write(path, "#{DEFAULT_INSTRUCTIONS}\n")
-      end
-      text = File.read(path, MAX_PROMPT_BYTES, mode: "rb").to_s.force_encoding(Encoding::UTF_8).scrub.rstrip
-      if text.delete_prefix("\uFEFF").gsub("\r\n", "\n") == LEGACY_DEFAULT
-        File.write(path, "#{DEFAULT_INSTRUCTIONS}\n")
-        return DEFAULT_INSTRUCTIONS
-      end
-      text.empty? ? DEFAULT_INSTRUCTIONS : text
+    def read_prompt(rel)
+      File.read(File.join(@root, rel), MAX_PROMPT_BYTES, mode: "rb").to_s.force_encoding(Encoding::UTF_8).scrub.rstrip
     rescue SystemCallError
-      DEFAULT_INSTRUCTIONS
+      nil
     end
 
     # Nil outside a git repo and on a detached HEAD, where there is no branch to pin.
@@ -374,7 +380,7 @@ module Mbeditor
       docs = walker.collect(doc_paths).reject { |e| doc_rank(e[:name]) > 3 }
       entries = (walker.collect(full_paths) + docs).uniq { |e| e[:name] }
                        .map { |e| e.merge(name: utf8(e[:name])) }
-                       .reject { |e| e[:name] == PROMPT_FILE || earlier_bundle?(e[:name]) }
+                       .reject { |e| [PROMPT_FILE, LEGACY_PROMPT_FILE].include?(e[:name]) || earlier_bundle?(e[:name]) }
                        .sort_by { |e| [doc_rank(e[:name]), e[:name]] }
       raise "Nothing to bundle" if entries.empty?
 

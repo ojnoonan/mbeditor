@@ -409,6 +409,24 @@ module Mbeditor
       render json: { error: "State payload too large" }, status: :content_too_large
     end
 
+    # GET /mbeditor/ai_prompt — the editable guidance part of the AI prompt.
+    def ai_prompt
+      render json: { text: AiBundleService.new(workspace_root).instructions }
+    end
+
+    # POST /mbeditor/ai_prompt — JSON { text: }, saved to tmp.
+    def save_ai_prompt
+      text = params[:text]
+      return render json: { error: "text must be a string" }, status: :unprocessable_content unless text.is_a?(String)
+
+      AiBundleService.new(workspace_root).save_instructions(text)
+      render json: { ok: true }
+    rescue AiBundleService::LimitExceededError => e
+      render json: { error: e.message }, status: :content_too_large
+    rescue SystemCallError => e
+      render json: { error: e.message }, status: :unprocessable_content
+    end
+
     # POST /mbeditor/apply_patch — JSON { patch:, check: } where check (the
     # default) validates and lists the files without writing anything. Non-GET,
     # so verify_mbeditor_client guards it.

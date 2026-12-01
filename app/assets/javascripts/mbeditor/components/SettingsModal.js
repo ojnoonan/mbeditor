@@ -105,7 +105,6 @@ var SETTINGS_ROWS = [
 
   { header: 'AI export' },
   { key: 'rememberAiSelection', type: 'checkbox', label: 'Remember AI export selection', title: 'Save the ticked folders and files of Export project for AI in this project. Off: every export starts from the Rails defaults', def: true },
-  { key: 'aiBundleName', type: 'text', label: 'Bundle name', title: 'First part of the export file name. Blank uses the project folder name', def: '' },
   { key: 'aiBundleBranch', type: 'text', label: 'Bundle branch', title: 'Branch part of the export file name. Blank uses the current git branch', def: '' },
   { key: 'aiBundleTimestamp', type: 'checkbox', label: 'Timestamp in bundle file name', title: 'On: name-branch-20260101-0900.md, a new name each export. Off: name-branch.md, always the same', def: true },
 

@@ -52,18 +52,18 @@ module Mbeditor
       refute_includes md, "```ruby"
     end
 
-    test "a missing prompt file is created with the default and used" do
+    test "with no prompt file the default is used and nothing is written" do
       put("a.rb", "1\n")
       md = build("a.rb")[:data]
-      written = File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
 
-      assert_equal "#{AiBundleService::DEFAULT_INSTRUCTIONS}\n", written
       assert_includes md, AiBundleService::DEFAULT_INSTRUCTIONS
       assert_includes md, AiBundleService::PROTOCOL
       assert_includes md, AiBundleService::DIFF_RULES
+      refute File.exist?(File.join(@dir, "docs"))
+      refute File.exist?(File.join(@dir, AiBundleService::PROMPT_FILE))
     end
 
-    test "an existing prompt file replaces the default instructions verbatim" do
+    test "the tmp prompt file replaces the default instructions verbatim" do
       put(AiBundleService::PROMPT_FILE, "Then:\n- Be custom.\n\n  \n")
       put("a.rb", "1\n")
       md = build("a.rb")[:data]
@@ -72,6 +72,32 @@ module Mbeditor
       refute_includes md, AiBundleService::DEFAULT_INSTRUCTIONS
       assert_includes md, AiBundleService::PROTOCOL
       assert_includes md, 'BUNDLE = "/mnt/data/'
+    end
+
+    test "save_instructions writes tmp only and round-trips" do
+      svc = AiBundleService.new(@dir)
+      svc.save_instructions("- Mine.\n")
+
+      assert_equal "- Mine.", svc.instructions
+      assert_equal "- Mine.\n", File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
+      refute File.exist?(File.join(@dir, "docs"))
+      assert_includes svc.prompt, "- Mine."
+    end
+
+    test "save_instructions refuses text over the cap" do
+      assert_raises(AiBundleService::LimitExceededError) do
+        AiBundleService.new(@dir).save_instructions("x" * (AiBundleService::MAX_PROMPT_BYTES + 1))
+      end
+      refute File.exist?(File.join(@dir, AiBundleService::PROMPT_FILE))
+    end
+
+    test "the legacy docs file is read when tmp has none, and tmp wins when present" do
+      put(AiBundleService::LEGACY_PROMPT_FILE, "- Legacy mine.\n")
+
+      assert_equal "- Legacy mine.", AiBundleService.new(@dir).instructions
+      put(AiBundleService::PROMPT_FILE, "- Tmp mine.\n")
+      assert_equal "- Tmp mine.", AiBundleService.new(@dir).instructions
+      assert_equal "- Legacy mine.\n", File.read(File.join(@dir, AiBundleService::LEGACY_PROMPT_FILE))
     end
 
     test "the protocol commits before it writes the patch and never defers the commit to after the reply" do
@@ -90,28 +116,23 @@ module Mbeditor
       assert_operator prompt_for(1, "proj").length, :<, 6000
     end
 
-    test "a never-edited legacy seed is upgraded, an edited one is left alone" do
-      put(AiBundleService::PROMPT_FILE, "#{AiBundleService::LEGACY_DEFAULT}\n")
-      put("a.rb", "1\n")
-      md = build("a.rb")[:data]
+    test "a never-edited legacy seed reads as the default, an edited one is kept, and docs is never written" do
+      put(AiBundleService::LEGACY_PROMPT_FILE, "#{AiBundleService::LEGACY_DEFAULT}\n")
 
-      assert_includes md, AiBundleService::DEFAULT_INSTRUCTIONS
-      refute_includes md, "After replying"
-      assert_equal "#{AiBundleService::DEFAULT_INSTRUCTIONS}\n", File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
+      assert_equal AiBundleService::DEFAULT_INSTRUCTIONS, AiBundleService.new(@dir).instructions
+      assert_equal "#{AiBundleService::LEGACY_DEFAULT}\n", File.read(File.join(@dir, AiBundleService::LEGACY_PROMPT_FILE))
 
       edited = "#{AiBundleService::LEGACY_DEFAULT}\n- Mine.\n"
-      put(AiBundleService::PROMPT_FILE, edited)
-      build("a.rb")
+      put(AiBundleService::LEGACY_PROMPT_FILE, edited)
 
-      assert_equal edited, File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
+      assert_equal edited.rstrip, AiBundleService.new(@dir).instructions
+      assert_equal edited, File.read(File.join(@dir, AiBundleService::LEGACY_PROMPT_FILE))
     end
 
-    test "a never-edited legacy seed with CRLF endings and a BOM is still upgraded" do
-      put(AiBundleService::PROMPT_FILE, "\uFEFF#{AiBundleService::LEGACY_DEFAULT.gsub("\n", "\r\n")}\r\n")
-      put("a.rb", "1\n")
+    test "a never-edited legacy seed with CRLF endings and a BOM still reads as the default" do
+      put(AiBundleService::LEGACY_PROMPT_FILE, "\uFEFF#{AiBundleService::LEGACY_DEFAULT.gsub("\n", "\r\n")}\r\n")
 
-      assert_includes build("a.rb")[:data], AiBundleService::DEFAULT_INSTRUCTIONS
-      assert_equal "#{AiBundleService::DEFAULT_INSTRUCTIONS}\n", File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
+      assert_equal AiBundleService::DEFAULT_INSTRUCTIONS, AiBundleService.new(@dir).instructions
     end
 
     test "the tools block rides in part 1 only, before the first file, and holds no marker line" do
@@ -188,8 +209,9 @@ module Mbeditor
     test "the prompt file is neither a FILE section nor an index entry" do
       put("a.rb", "1\n")
       put("docs/other.md", "hi\n")
-      build("a.rb") # seeds the file
-      md = build("a.rb", AiBundleService::PROMPT_FILE)[:data]
+      put(AiBundleService::PROMPT_FILE, "x\n")
+      put(AiBundleService::LEGACY_PROMPT_FILE, "y\n")
+      md = build("a.rb", AiBundleService::PROMPT_FILE, AiBundleService::LEGACY_PROMPT_FILE)[:data]
 
       assert_includes md, "=== FILE: docs/other.md"
       refute_includes md, "mbeditor-ai-prompt.md"
