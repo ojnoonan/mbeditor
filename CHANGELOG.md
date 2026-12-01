@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.9] - 2026-12-01
+
+### Added
+- **AI export**: a "Rails defaults" button ticks whichever of `app`, `config`,
+  `db`, `lib`, `test`, `spec` exist plus `Gemfile`, `Gemfile.lock`, `Rakefile`,
+  `config.ru`, `.rubocop.yml` and `README*`. It is also the starting selection.
+- **AI export**: a "File name" box in the dialog changes the bundle name on the
+  fly. Settings add "Bundle branch" (blank = current branch) and "Timestamp in
+  bundle file name" (on by default; off gives the same name every export).
+- **AI export**: the prompt guidance is editable in the dialog and saved to
+  `tmp/mbeditor-ai-prompt.md`.
+
+### Changed
+- **AI export**: the folder selection is saved in the project
+  (`tmp/mbeditor_ai_selection.json`) instead of the browser, so it survives a
+  new port, browser or restart. "Remember AI export selection" turns it off.
+- **AI export**: bundles are named `<name>-<branch>-<stamp>.md`.
+- **AI export**: top-level files get one checkbox each instead of a single
+  "Top-level files" box.
+- **AI export**: `tmp`, `log`, `vendor`, `node_modules`, `storage`, `coverage`,
+  `public/assets`, `public/packs` and `.bundle` are excluded by default
+  (`config.ai_bundle_exclude`) and hidden in the picker.
+- **AI export**: `docs/mbeditor-ai-prompt.md` is no longer created; an existing
+  one is still read until the tmp file exists. The prompt Copy button is gone.
+- **AI Apply diff**: the dialog closes once a patch applies.
+- Whitespace marks (the status-bar ¶ toggle) use a clearer muted grey.
+
+### Fixed
+- **AI export**: a long "Related to..." result list no longer pushes "Add
+  selected" out of reach.
+
 ## [0.14.8] - 2026-11-27
 
 ### Added
