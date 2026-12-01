@@ -361,7 +361,8 @@ module Mbeditor
     # prompt=1 returns only the message to paste alongside it, for the file the
     # same selection would download.
     def ai_bundle
-      service = AiBundleService.new(workspace_root)
+      service = AiBundleService.new(workspace_root, name: params[:name], branch: params[:branch],
+                                                    timestamp: params[:timestamp] != "0")
       bundle_name = service.bundle_name
       requested = Array(params[:paths]).map(&:to_s).reject(&:blank?)
       return render plain: service.prompt if params[:prompt].present? && requested.empty?
@@ -390,6 +391,39 @@ module Mbeditor
     rescue AiBundleService::LimitExceededError => e
       render json: { error: e.message }, status: :content_too_large
     rescue StandardError => e
+      render json: { error: e.message }, status: :unprocessable_content
+    end
+
+    # GET /mbeditor/ai_selection — the saved export folders (nil before the
+    # first save) and the paths the picker must not offer.
+    def ai_selection
+      render json: { dirs: editor_state_service.read_ai_selection, hidden: AiBundleService.hidden_paths(workspace_root) }
+    end
+
+    # POST /mbeditor/ai_selection — JSON { dirs: [...] }
+    def save_ai_selection
+      dirs = Array(params[:dirs]).grep(String).first(5000)
+      editor_state_service.write_ai_selection(dirs)
+      render json: { ok: true }
+    rescue EditorStateService::PayloadTooLargeError
+      render json: { error: "State payload too large" }, status: :content_too_large
+    end
+
+    # GET /mbeditor/ai_prompt — the editable guidance part of the AI prompt.
+    def ai_prompt
+      render json: { text: AiBundleService.new(workspace_root).instructions }
+    end
+
+    # POST /mbeditor/ai_prompt — JSON { text: }, saved to tmp.
+    def save_ai_prompt
+      text = params[:text]
+      return render json: { error: "text must be a string" }, status: :unprocessable_content unless text.is_a?(String)
+
+      AiBundleService.new(workspace_root).save_instructions(text)
+      render json: { ok: true }
+    rescue AiBundleService::LimitExceededError => e
+      render json: { error: e.message }, status: :content_too_large
+    rescue SystemCallError => e
       render json: { error: e.message }, status: :unprocessable_content
     end
 

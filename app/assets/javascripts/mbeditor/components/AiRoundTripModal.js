@@ -5,8 +5,6 @@
 // the chat replies with. Reuses the schema-modal shell and the import-conflict
 // buttons; refreshing open tabs after an apply is left to the files_changed
 // broadcast the server sends for the write.
-var AI_SELECTION_KEY = 'mbeditor.aiBundle.selection';
-
 // Folders and files: a selection holds folders, plus single files added from
 // the related-files search.
 function aiKnownPaths(nodes, into) {
@@ -17,20 +15,16 @@ function aiKnownPaths(nodes, into) {
   return into;
 }
 
-// A saved path that has since been deleted would 404 the whole export, so
-// saved dirs are checked against the tree (when it has loaded).
-function aiLoadSelection(treeData) {
-  try {
-    var saved = JSON.parse(localStorage.getItem(AI_SELECTION_KEY) || '{}');
-    var dirs = Array.isArray(saved.dirs) ? saved.dirs : [];
-    if (treeData.length) {
-      var known = aiKnownPaths(treeData, {});
-      dirs = dirs.filter(function (d) { return known[d]; });
-    }
-    return { dirs: dirs, topFiles: saved.topFiles === true };
-  } catch (e) {
-    return { dirs: [], topFiles: false };
-  }
+// The Rails starting point: these root folders and files, whichever exist. It is
+// the selection whenever nothing is saved (first open, or remembering is off).
+var AI_RAILS_DIRS = ['app', 'config', 'db', 'lib', 'test', 'spec'];
+var AI_RAILS_FILES = /^(Gemfile|Gemfile\.lock|Rakefile|config\.ru|\.rubocop\.yml|README.*)$/;
+
+function aiRailsDefaults(treeData, hidden) {
+  return treeData.filter(function (n) {
+    if (hidden.indexOf(n.path) !== -1) return false;
+    return n.type === 'folder' ? AI_RAILS_DIRS.indexOf(n.name) !== -1 : AI_RAILS_FILES.test(n.name);
+  }).map(function (n) { return n.path; });
 }
 
 function aiHumanSize(bytes) {
@@ -198,18 +192,22 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var h = React.createElement;
   var treeData = _ref.treeData || [];
   var onClose = _ref.onClose;
+  var prefs = _ref.editorPrefs || {};
+  var setPrefs = _ref.setEditorPrefs;
+  var remember = prefs.rememberAiSelection !== false;
 
   var _tab = React.useState('export');
   var tab = _tab[0];
   var setTab = _tab[1];
 
-  var initial = React.useMemo(function () { return aiLoadSelection(treeData); }, []);
-  var _dirs = React.useState(initial.dirs);
-  var dirs = _dirs[0];
+  // null until the server's saved selection (and the hidden list) has arrived.
+  var _dirs = React.useState(null);
+  var dirs = _dirs[0] || [];
   var setDirs = _dirs[1];
-  var _top = React.useState(initial.topFiles);
-  var topFiles = _top[0];
-  var setTopFiles = _top[1];
+  var loaded = _dirs[0] !== null;
+  var _hidden = React.useState([]);
+  var hidden = _hidden[0];
+  var setHidden = _hidden[1];
   var _open = React.useState({});
   var open = _open[0];
   var setOpen = _open[1];
@@ -227,6 +225,17 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var promptInfo = _prompt[0];
   var setPromptInfo = _prompt[1];
 
+  // The editable guidance text (null until loaded) and a counter that makes
+  // the preview refetch once a save has landed.
+  var _ptext = React.useState(null);
+  var promptText = _ptext[0];
+  var setPromptText = _ptext[1];
+  var _prev = React.useState(0);
+  var promptRev = _prev[0];
+  var setPromptRev = _prev[1];
+  var saveTimer = React.useRef(null);
+  var pendingText = React.useRef(null);
+
   var _patch = React.useState('');
   var patch = _patch[0];
   var setPatch = _patch[1];
@@ -234,39 +243,76 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var apply = _apply[0];
   var setApply = _apply[1];
 
-  var rootFiles = treeData.filter(function (n) { return n.type === 'file'; });
   var knownPaths = React.useMemo(function () { return aiKnownPaths(treeData, {}); }, [treeData]);
 
-  var persist = function (nextDirs, nextTop) {
-    try { localStorage.setItem(AI_SELECTION_KEY, JSON.stringify({ dirs: nextDirs, topFiles: nextTop })); } catch (e) { /* storage unavailable */ }
+  // A saved path that has since been deleted would 404 the whole export, so
+  // saved paths are checked against the tree (when it has loaded).
+  React.useEffect(function () {
+    var cancelled = false;
+    axios.get(window.mbeditorBasePath() + '/ai_selection').then(function (resp) {
+      if (cancelled) return;
+      var hide = resp.data.hidden || [];
+      var saved = remember && Array.isArray(resp.data.dirs) ? resp.data.dirs : null;
+      if (saved && treeData.length) saved = saved.filter(function (d) { return knownPaths[d]; });
+      setHidden(hide);
+      setDirs(saved || aiRailsDefaults(treeData, hide));
+    }, function () {
+      if (!cancelled) setDirs(aiRailsDefaults(treeData, []));
+    });
+    return function () { cancelled = true; };
+  }, []);
+
+  var flushPrompt = function () {
+    clearTimeout(saveTimer.current);
+    var text = pendingText.current;
+    if (text === null) return;
+    pendingText.current = null;
+    axios.post(window.mbeditorBasePath() + '/ai_prompt', { text: text }).then(function () {
+      setPromptRev(function (n) { return n + 1; });
+    }, function () { /* the preview keeps showing the last saved prompt */ });
+  };
+  var editPrompt = function (text) {
+    setPromptText(text);
+    pendingText.current = text;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(flushPrompt, 500);
+  };
+  React.useEffect(function () {
+    axios.get(window.mbeditorBasePath() + '/ai_prompt').then(function (resp) {
+      if (pendingText.current === null) setPromptText(resp.data.text);
+    }, function () { /* the textarea stays disabled */ });
+    return flushPrompt;
+  }, []);
+
+  var persist = function (next) {
+    if (remember) axios.post(window.mbeditorBasePath() + '/ai_selection', { dirs: next })["catch"](function () { /* the selection just is not remembered */ });
+  };
+  var choose = function (next) {
+    setDirs(next);
+    persist(next);
   };
   var toggleDir = function (path) {
-    var next = dirs.indexOf(path) === -1 ? dirs.concat(path) : dirs.filter(function (p) { return p !== path; });
-    setDirs(next);
-    persist(next, topFiles);
-  };
-  var toggleTop = function () {
-    setTopFiles(!topFiles);
-    persist(dirs, !topFiles);
+    choose(dirs.indexOf(path) === -1 ? dirs.concat(path) : dirs.filter(function (p) { return p !== path; }));
   };
   var coveredBy = function (path) {
     return dirs.some(function (d) { return path.indexOf(d + '/') === 0; });
   };
 
   var addPaths = function (paths) {
-    var next = dirs.concat(paths.filter(function (p) { return dirs.indexOf(p) === -1 && !coveredBy(p); }));
-    setDirs(next);
-    persist(next, topFiles);
+    choose(dirs.concat(paths.filter(function (p) { return dirs.indexOf(p) === -1 && !coveredBy(p); })));
   };
 
-  var selectedPaths = dirs.filter(function (d) { return !coveredBy(d); })
-    .concat(topFiles ? rootFiles.map(function (f) { return f.path; }) : []);
+  var selectedPaths = dirs.filter(function (d) { return !coveredBy(d); });
 
-  var selectionKey = selectedPaths.join('\n') + (split ? '\nsplit' : '');
-  var pathsQuery = selectedPaths.map(function (p) { return 'paths[]=' + encodeURIComponent(p); }).join('&') + (split ? '&split=1' : '');
+  var nameQuery = (prefs.aiBundleName ? '&name=' + encodeURIComponent(prefs.aiBundleName) : '') +
+    (prefs.aiBundleBranch ? '&branch=' + encodeURIComponent(prefs.aiBundleBranch) : '') +
+    (prefs.aiBundleTimestamp === false ? '&timestamp=0' : '');
+  var pathsQuery = selectedPaths.map(function (p) { return 'paths[]=' + encodeURIComponent(p); }).join('&') + (split ? '&split=1' : '') + nameQuery;
+  var selectionKey = pathsQuery;
 
   // Debounced; a response for an older selection is dropped.
   React.useEffect(function () {
+    if (!loaded) return undefined;
     setPromptInfo(null);
     var cancelled = false;
     var timer = setTimeout(function () {
@@ -286,7 +332,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       });
     }, 300);
     return function () { cancelled = true; clearTimeout(timer); };
-  }, [selectionKey]);
+  }, [selectionKey, loaded, promptRev]);
 
   var errorMessage = function (err) {
     return (err && err.response && err.response.data && err.response.data.error) || (err && err.message) || 'Request failed';
@@ -383,12 +429,6 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     }
   };
 
-  var copyPrompt = function () {
-    navigator.clipboard.writeText(promptInfo.text).then(function () {
-      setExp(Object.assign({}, idle, { notice: 'Prompt copied. Fill in the TASK line after pasting.' }));
-    }, copyFailed);
-  };
-
   var loadPatchFile = function (e) {
     var file = e.target.files && e.target.files[0];
     e.target.value = '';
@@ -448,7 +488,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   };
 
   var renderDir = function (node, covered) {
-    var folders = (node.children || []).filter(function (c) { return c.type === 'folder'; });
+    var folders = (node.children || []).filter(function (c) { return c.type === 'folder' && hidden.indexOf(c.path) === -1; });
     var isOpen = open[node.path];
     return h('li', { key: node.path },
       h('div', { className: 'ai-dir-row' },
@@ -467,8 +507,10 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
         folders.map(function (c) { return renderDir(c, covered || dirs.indexOf(node.path) !== -1); })));
   };
 
+  var rootRows = treeData.filter(function (n) { return n.type === 'file' && hidden.indexOf(n.path) === -1; });
   var splits = !!promptInfo && promptInfo.parts > 1;
-  var summary = selectedPaths.length === 0 ? 'Nothing selected'
+  var summary = !loaded ? 'Loading...'
+    : selectedPaths.length === 0 ? 'Nothing selected'
     : !promptInfo ? 'Checking size...'
     : promptInfo.error ? promptInfo.error
     : split && splits ? 'Too big for one file: splits into ' + promptInfo.parts + ' parts, downloaded as one .zip (' + aiHumanSize(promptInfo.bytes) + ')'
@@ -478,27 +520,40 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     h('p', { className: 'ai-hint' }, 'Pick what the assistant should see. Upload the file to the chat, then paste the prompt with it.'),
     h('details', { className: 'ai-prompt' },
       h('summary', null, 'Prompt to paste'),
-      h('pre', { className: 'ai-prompt-text' }, promptInfo && promptInfo.text || ''),
-      h('button', {
-        type: 'button', className: 'import-conflict-btn', disabled: !promptInfo || !promptInfo.text, onClick: copyPrompt
-      }, 'Copy')),
+      h('textarea', {
+        className: 'ai-prompt-text', rows: 8, spellCheck: false, disabled: promptText === null,
+        value: promptText === null ? '' : promptText, onChange: function (e) { editPrompt(e.target.value); }
+      })),
+    h('label', { className: 'ai-hint' }, 'File name ',
+      h('input', {
+        type: 'text', value: prefs.aiBundleName || '', placeholder: 'project folder name',
+        title: 'First part of the export file name. Blank uses the project folder name',
+        onChange: function (e) { var v = e.target.value; setPrefs(function (p) { return Object.assign({}, p, { aiBundleName: v }); }); }
+      })),
     h(AiRelatedPicker, { onAdd: addPaths, treeData: treeData }),
+    h('button', {
+      type: 'button', className: 'import-conflict-btn', disabled: !loaded, style: { alignSelf: 'flex-start' },
+      title: 'Tick app, config, db, lib, test, spec and the root Gemfile, Rakefile, README and similar files',
+      onClick: function () { choose(aiRailsDefaults(treeData, hidden)); }
+    }, 'Rails defaults'),
     h('ul', { className: 'ai-dir-list' },
-      treeData.filter(function (n) { return n.type === 'folder' && n.name !== '.git'; }).map(function (n) { return renderDir(n, false); }),
-      dirs.filter(function (p) { return knownPaths[p] === 'file' && !coveredBy(p); }).map(function (p) {
+      treeData.filter(function (n) { return n.type === 'folder' && n.name !== '.git' && hidden.indexOf(n.path) === -1; }).map(function (n) { return renderDir(n, false); }),
+      rootRows.map(function (f) {
+        return h('li', { key: 'root:' + f.path },
+          h('div', { className: 'ai-dir-row' },
+            h('span', { className: 'ai-dir-toggle' }),
+            h('label', null,
+              h('input', { type: 'checkbox', checked: dirs.indexOf(f.path) !== -1, onChange: function () { toggleDir(f.path); } }),
+              ' ' + f.name)));
+      }),
+      dirs.filter(function (p) { return knownPaths[p] === 'file' && p.indexOf('/') !== -1 && !coveredBy(p); }).map(function (p) {
         return h('li', { key: 'file:' + p },
           h('div', { className: 'ai-dir-row' },
             h('span', { className: 'ai-dir-toggle' }),
             h('label', null,
               h('input', { type: 'checkbox', checked: true, onChange: function () { toggleDir(p); } }),
               ' ' + p)));
-      }),
-      h('li', { key: '__top_files' },
-        h('div', { className: 'ai-dir-row' },
-          h('span', { className: 'ai-dir-toggle' }),
-          h('label', null,
-            h('input', { type: 'checkbox', checked: topFiles, onChange: toggleTop }),
-            ' Top-level files (' + rootFiles.length + ')')))),
+      })),
     h('label', { className: 'ai-hint' },
       h('input', { type: 'checkbox', checked: split, onChange: function () { setSplit(!split); } }),
       ' Split into up to 3 files (.zip)'),

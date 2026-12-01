@@ -13,7 +13,7 @@ module Mbeditor
     def teardown
       FileUtils.rm_rf(@dir)
       Mbeditor.configuration.excluded_paths = Configuration.new.excluded_paths
-      Mbeditor.configuration.ai_bundle_exclude = []
+      Mbeditor.configuration.ai_bundle_exclude = Configuration.new.ai_bundle_exclude
     end
 
     def put(rel, content)
@@ -52,18 +52,18 @@ module Mbeditor
       refute_includes md, "```ruby"
     end
 
-    test "a missing prompt file is created with the default and used" do
+    test "with no prompt file the default is used and nothing is written" do
       put("a.rb", "1\n")
       md = build("a.rb")[:data]
-      written = File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
 
-      assert_equal "#{AiBundleService::DEFAULT_INSTRUCTIONS}\n", written
       assert_includes md, AiBundleService::DEFAULT_INSTRUCTIONS
       assert_includes md, AiBundleService::PROTOCOL
       assert_includes md, AiBundleService::DIFF_RULES
+      refute File.exist?(File.join(@dir, "docs"))
+      refute File.exist?(File.join(@dir, AiBundleService::PROMPT_FILE))
     end
 
-    test "an existing prompt file replaces the default instructions verbatim" do
+    test "the tmp prompt file replaces the default instructions verbatim" do
       put(AiBundleService::PROMPT_FILE, "Then:\n- Be custom.\n\n  \n")
       put("a.rb", "1\n")
       md = build("a.rb")[:data]
@@ -72,6 +72,32 @@ module Mbeditor
       refute_includes md, AiBundleService::DEFAULT_INSTRUCTIONS
       assert_includes md, AiBundleService::PROTOCOL
       assert_includes md, 'BUNDLE = "/mnt/data/'
+    end
+
+    test "save_instructions writes tmp only and round-trips" do
+      svc = AiBundleService.new(@dir)
+      svc.save_instructions("- Mine.\n")
+
+      assert_equal "- Mine.", svc.instructions
+      assert_equal "- Mine.\n", File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
+      refute File.exist?(File.join(@dir, "docs"))
+      assert_includes svc.prompt, "- Mine."
+    end
+
+    test "save_instructions refuses text over the cap" do
+      assert_raises(AiBundleService::LimitExceededError) do
+        AiBundleService.new(@dir).save_instructions("x" * (AiBundleService::MAX_PROMPT_BYTES + 1))
+      end
+      refute File.exist?(File.join(@dir, AiBundleService::PROMPT_FILE))
+    end
+
+    test "the legacy docs file is read when tmp has none, and tmp wins when present" do
+      put(AiBundleService::LEGACY_PROMPT_FILE, "- Legacy mine.\n")
+
+      assert_equal "- Legacy mine.", AiBundleService.new(@dir).instructions
+      put(AiBundleService::PROMPT_FILE, "- Tmp mine.\n")
+      assert_equal "- Tmp mine.", AiBundleService.new(@dir).instructions
+      assert_equal "- Legacy mine.\n", File.read(File.join(@dir, AiBundleService::LEGACY_PROMPT_FILE))
     end
 
     test "the protocol commits before it writes the patch and never defers the commit to after the reply" do
@@ -90,28 +116,23 @@ module Mbeditor
       assert_operator prompt_for(1, "proj").length, :<, 6000
     end
 
-    test "a never-edited legacy seed is upgraded, an edited one is left alone" do
-      put(AiBundleService::PROMPT_FILE, "#{AiBundleService::LEGACY_DEFAULT}\n")
-      put("a.rb", "1\n")
-      md = build("a.rb")[:data]
+    test "a never-edited legacy seed reads as the default, an edited one is kept, and docs is never written" do
+      put(AiBundleService::LEGACY_PROMPT_FILE, "#{AiBundleService::LEGACY_DEFAULT}\n")
 
-      assert_includes md, AiBundleService::DEFAULT_INSTRUCTIONS
-      refute_includes md, "After replying"
-      assert_equal "#{AiBundleService::DEFAULT_INSTRUCTIONS}\n", File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
+      assert_equal AiBundleService::DEFAULT_INSTRUCTIONS, AiBundleService.new(@dir).instructions
+      assert_equal "#{AiBundleService::LEGACY_DEFAULT}\n", File.read(File.join(@dir, AiBundleService::LEGACY_PROMPT_FILE))
 
       edited = "#{AiBundleService::LEGACY_DEFAULT}\n- Mine.\n"
-      put(AiBundleService::PROMPT_FILE, edited)
-      build("a.rb")
+      put(AiBundleService::LEGACY_PROMPT_FILE, edited)
 
-      assert_equal edited, File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
+      assert_equal edited.rstrip, AiBundleService.new(@dir).instructions
+      assert_equal edited, File.read(File.join(@dir, AiBundleService::LEGACY_PROMPT_FILE))
     end
 
-    test "a never-edited legacy seed with CRLF endings and a BOM is still upgraded" do
-      put(AiBundleService::PROMPT_FILE, "\uFEFF#{AiBundleService::LEGACY_DEFAULT.gsub("\n", "\r\n")}\r\n")
-      put("a.rb", "1\n")
+    test "a never-edited legacy seed with CRLF endings and a BOM still reads as the default" do
+      put(AiBundleService::LEGACY_PROMPT_FILE, "\uFEFF#{AiBundleService::LEGACY_DEFAULT.gsub("\n", "\r\n")}\r\n")
 
-      assert_includes build("a.rb")[:data], AiBundleService::DEFAULT_INSTRUCTIONS
-      assert_equal "#{AiBundleService::DEFAULT_INSTRUCTIONS}\n", File.read(File.join(@dir, AiBundleService::PROMPT_FILE))
+      assert_equal AiBundleService::DEFAULT_INSTRUCTIONS, AiBundleService.new(@dir).instructions
     end
 
     test "the tools block rides in part 1 only, before the first file, and holds no marker line" do
@@ -128,26 +149,69 @@ module Mbeditor
     test "the bundle name carries one local date-time stamp per instance" do
       svc = AiBundleService.new(File.join(Dir.mktmpdir("mbeditor_stamp_"), "proj"))
 
-      assert_match(/\Aproj-bundle-\d{8}-\d{4}\.md\z/, svc.bundle_name)
+      assert_match(/\Aproj-\d{8}-\d{4}\.md\z/, svc.bundle_name)
       assert_equal svc.bundle_name, svc.bundle_name
       assert_equal svc.bundle_name.sub(/\.md\z/, ".zip"), AiBundleService.zip_filename(svc.bundle_name)
     end
 
+    test "the name is <name>-<branch>-<stamp>.md, the branch being the current one" do
+      git_repo("feature/x")
+
+      assert_match(/\A#{Regexp.escape(File.basename(@dir))}-feature-x-\d{8}-\d{4}\.md\z/, AiBundleService.new(@dir).bundle_name)
+    end
+
+    test "timestamp off gives the same name every time" do
+      git_repo("main")
+      name = AiBundleService.new(@dir, timestamp: false).bundle_name
+
+      assert_equal "#{File.basename(@dir)}-main.md", name
+      assert_equal "#{File.basename(@dir)}-main-1-of-2.md", AiBundleService.part_filename(name, 1, 2)
+    end
+
+    test "name and branch overrides are made filename-safe, blank ones fall back" do
+      git_repo("main")
+      svc = ->(**o) { AiBundleService.new(@dir, timestamp: false, **o).bundle_name }
+
+      assert_equal "my-app-release-1.2.md", svc.call(name: "my app", branch: "release/1.2")
+      assert_equal "a-b-c-main.md", svc.call(name: "../a/b\nc")
+      assert_equal "#{File.basename(@dir)}-main.md", svc.call(name: "///", branch: "")
+      assert_equal "#{File.basename(@dir)}-wip.md", svc.call(name: nil, branch: " wip ")
+    end
+
+    test "a detached HEAD or no repo leaves the branch part out" do
+      assert_equal "proj.md", AiBundleService.new(File.join(Dir.mktmpdir("mbeditor_nogit_"), "proj"), timestamp: false).bundle_name
+    end
+
     test "earlier bundles saved in the workspace root are not bundled again" do
       base = File.basename(@dir)
-      ["#{base}-bundle-20200101-0900.md", "#{base}-bundle-20200101-0900 (1).md", "#{base}-bundle-20200101-0900.zip",
-       "#{base}-bundle.md"].each { |n| put(n, "old\n") }
-      put("sub/#{base}-bundle-x.md", "keep\n")
+      git_repo("main")
+      ["#{base}-main-20200101-0900.md", "#{base}-main-20200101-0900 (1).md", "#{base}-main-20200101-0900.zip",
+       "#{base}-main.md", "#{base}-main (1).md", "#{base}-main.zip", "#{base}-other-20200101-0900.md",
+       "#{base}-20200101-0900.md", "#{base}-bundle-20200101-0900.md"].each { |n| put(n, "old\n") }
+      put("sub/#{base}-main.md", "keep\n")
+      put("#{base}-notes.md", "keep\n")
+      put("#{base}-main-notes.md", "keep\n")
       put("ok.txt", "hi\n")
 
-      assert_equal %W[ok.txt sub/#{base}-bundle-x.md].sort, files_in(build(".")[:data]).sort
+      assert_equal %W[ok.txt #{base}-main-notes.md #{base}-notes.md seed.txt sub/#{base}-main.md].sort, files_in(build(".")[:data]).sort
+    end
+
+    test "earlier bundles are recognised without a branch, and under an overridden name" do
+      put("proj-20200101-0900.md", "old\n")
+      put("proj-stuff-20200101-0900 (1).zip", "old\n")
+      put("ok.txt", "hi\n")
+      put("proj-plain.md", "keep\n")
+      svc = AiBundleService.new(@dir, name: "proj")
+
+      assert_equal %w[ok.txt proj-plain.md], files_in(svc.build([@dir])[:data]).sort
     end
 
     test "the prompt file is neither a FILE section nor an index entry" do
       put("a.rb", "1\n")
       put("docs/other.md", "hi\n")
-      build("a.rb") # seeds the file
-      md = build("a.rb", AiBundleService::PROMPT_FILE)[:data]
+      put(AiBundleService::PROMPT_FILE, "x\n")
+      put(AiBundleService::LEGACY_PROMPT_FILE, "y\n")
+      md = build("a.rb", AiBundleService::PROMPT_FILE, AiBundleService::LEGACY_PROMPT_FILE)[:data]
 
       assert_includes md, "=== FILE: docs/other.md"
       refute_includes md, "mbeditor-ai-prompt.md"
@@ -171,8 +235,8 @@ module Mbeditor
     test "prompt names the file, carries the shared snippet and rules, and ends with TASK" do
       prompt = prompt_for(1, "proj")
 
-      assert_match(/`proj-bundle-\d{8}-\d{4}\.md` is a large source bundle\. Do not open, read or print it directly\./, prompt)
-      assert_match(%r{BUNDLE = "/mnt/data/proj-bundle-\d{8}-\d{4}\.md"}, prompt)
+      assert_match(/`proj-\d{8}-\d{4}\.md` is a large source bundle\. Do not open, read or print it directly\./, prompt)
+      assert_match(%r{BUNDLE = "/mnt/data/proj-\d{8}-\d{4}\.md"}, prompt)
       assert_includes prompt, AiBundleService::UNPACK_SNIPPET.lines.drop(1).join
       assert_includes prompt, AiBundleService::DIFF_RULES
       assert_includes prompt, AiBundleService::PROTOCOL
@@ -219,6 +283,7 @@ module Mbeditor
     end
 
     test "third-party library files are counted in one line, not bundled or listed" do
+      Mbeditor.configuration.ai_bundle_exclude = [] # vendor/ would otherwise be "excluded by config"
       put("vendor/assets/javascripts/react.js", "lib\n")
       put("public/packs/app-1.js", "lib\n")
       put("public/vite-dev/a.js", "lib\n")
@@ -256,7 +321,7 @@ module Mbeditor
 
     test "docs are not duplicated when selected and the bundle's own name is left out" do
       put("README.md", "r\n")
-      put("#{File.basename(@dir)}-bundle.md", "old\n")
+      put("#{File.basename(@dir)}-20200101-0900.md", "old\n")
 
       assert_equal %w[README.md], build(".")[:data].scan(/^=== FILE: (\S+)/).flatten
     end
@@ -431,7 +496,7 @@ module Mbeditor
       seed_parts
       result = with_max_bytes(500) { build(".", split: true) }
       members = zip_members(result[:data])
-      name = "#{File.basename(@dir)}-bundle"
+      name = File.basename(@dir)
 
       assert_equal 2, result[:parts]
       assert_equal 5, result[:files]
@@ -487,17 +552,39 @@ module Mbeditor
     test "prompt for a selection that fits names the .md and says it is one file" do
       prompt = prompt_for(1, "proj")
 
-      assert_match(/`proj-bundle-\d{8}-\d{4}\.md` is a large source bundle/, prompt)
-      assert_match(%r{BUNDLE = "/mnt/data/proj-bundle-\d{8}-\d{4}\.md"}, prompt)
+      assert_match(/`proj-\d{8}-\d{4}\.md` is a large source bundle/, prompt)
+      assert_match(%r{BUNDLE = "/mnt/data/proj-\d{8}-\d{4}\.md"}, prompt)
     end
 
     test "prompt for a split names the one .zip, never several files" do
       prompt = prompt_for(2, "proj")
 
-      assert_match(/`proj-bundle-\d{8}-\d{4}\.zip` is a zip of 2 markdown parts/, prompt)
-      assert_match(%r{BUNDLE = "/mnt/data/proj-bundle-\d{8}-\d{4}\.zip"}, prompt)
+      assert_match(/`proj-\d{8}-\d{4}\.zip` is a zip of 2 markdown parts/, prompt)
+      assert_match(%r{BUNDLE = "/mnt/data/proj-\d{8}-\d{4}\.zip"}, prompt)
       refute_match(/of-2\.md|Upload all|once per part/, prompt)
       assert prompt.end_with?("\nTASK: ")
+    end
+
+    test "the default exclusions keep junk directories out, rooted at the workspace" do
+      %w[tmp/a.rb log/b.log vendor/c.rb node_modules/d.js storage/e coverage/f public/assets/g.js public/packs/h.js .bundle/i].each { |f| put(f, "JUNK\n") }
+      put("app/models/log/ok.rb", "ok\n")
+      put("keep.txt", "hi\n")
+      md = AiBundleService.new(@dir).build([@dir])[:data]
+
+      refute_includes md, "=== FILE: tmp/"
+      refute_includes md, "=== FILE: vendor/"
+      %w[log/b.log node_modules/d.js storage/e coverage/f public/assets/g.js public/packs/h.js .bundle/i].each do |f|
+        assert_includes md, "- #{f} skipped (excluded by config"
+      end
+      assert_equal %w[app/models/log/ok.rb keep.txt], md.scan(/^=== FILE: (\S+)/).flatten
+    end
+
+    test "hidden_paths lists the excluded directories and excluded root entries" do
+      Mbeditor.configuration.ai_bundle_exclude = ["tmp/**/*", "public/assets/**/*", "*.sql"]
+      put("dump.sql", "x\n")
+      put("keep.txt", "x\n")
+
+      assert_equal %w[tmp public/assets dump.sql].sort, AiBundleService.hidden_paths(@dir).sort
     end
 
     test "ai_bundle_exclude: basename glob matches at any depth and wins over an explicit tick" do
@@ -576,9 +663,9 @@ module Mbeditor
       snippet = markdown[/```python\n(.*?)```/m, 1]
 
       Dir.mktmpdir("mbeditor_glob_") do |sandbox|
-        File.binwrite(File.join(sandbox, "proj[1]-bundle-20200101-0900 (1).md"), markdown)
-        File.binwrite(File.join(sandbox, "other-bundle-20200101-0900.md"), "nope\n")
-        script = snippet.sub(/^BUNDLE = .*$/) { "BUNDLE = #{File.join(sandbox, "proj[1]-bundle-20990101-0000.md").inspect}" }
+        File.binwrite(File.join(sandbox, "proj[1]-main-20200101-0900 (1).md"), markdown)
+        File.binwrite(File.join(sandbox, "other-main-20200101-0900.md"), "nope\n")
+        script = snippet.sub(/^BUNDLE = .*$/) { "BUNDLE = #{File.join(sandbox, "proj[1]-main-20990101-0000.md").inspect}" }
         out, status = Open3.capture2e("python3", "-c", script, chdir: sandbox)
 
         assert status.success?, out

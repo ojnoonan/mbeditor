@@ -147,6 +147,10 @@ var DEFAULT_EDITOR_PREFS = {
   toolbarLabels: false,
   glass: false,
   aiDiffWrap: false,
+  rememberAiSelection: true,
+  aiBundleName: '',
+  aiBundleBranch: '',
+  aiBundleTimestamp: true,
   rubocopLintEnabled: true,
   routeHints: true,
   prettierPrintWidth: 80,
@@ -6845,6 +6849,8 @@ var MbeditorApp = function MbeditorApp() {
     showAiModal && React.createElement(AiRoundTripModal, {
       treeData: treeData,
       wrap: !!editorPrefs.aiDiffWrap,
+      editorPrefs: editorPrefs,
+      setEditorPrefs: setEditorPrefs,
       onWrapChange: function (on) { setEditorPrefs(function (p) { return _extends({}, p, { aiDiffWrap: on }); }); },
       onClose: function () { setShowAiModal(false); }
     }),

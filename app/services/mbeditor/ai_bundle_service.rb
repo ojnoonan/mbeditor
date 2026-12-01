@@ -58,12 +58,28 @@ module Mbeditor
       end
     end
 
-    # "<name>-bundle.md" -> "<name>-bundle-K-of-N.md"
+    # Root entries and literal "dir/**/*" patterns the modal's picker leaves out.
+    def self.hidden_paths(root)
+      dirs = Array(Mbeditor.configuration.ai_bundle_exclude).filter_map { |pat| pat.to_s[%r{\A([\w./-]+)/\*\*(?:/\*)?\z}, 1] }
+      (dirs + Dir.children(root.to_s).select { |n| excluded?(n) }).uniq
+    rescue SystemCallError
+      []
+    end
+
+    # A name or branch as one filename-safe token: "/" and anything else odd
+    # becomes "-". Blank when nothing is left, so the caller falls back.
+    def self.filename_safe(str)
+      str.to_s.scrub.gsub(/[^\w.-]+/, "-").gsub(/\A[-.]+|[-.]+\z/, "")
+    end
+
+    STAMP = '\d{8}-\d{4}'
+
+    # "<name>-<branch>-<stamp>.md" -> "<name>-<branch>-<stamp>-K-of-N.md"
     def self.part_filename(filename, part, parts)
       filename.sub(/\.md\z/, "-#{part}-of-#{parts}.md")
     end
 
-    # "<name>-bundle.md" -> "<name>-bundle.zip"
+    # "<name>-<branch>-<stamp>.md" -> "<name>-<branch>-<stamp>.zip"
     def self.zip_filename(filename)
       filename.sub(/\.md\z/, ".zip")
     end
@@ -78,7 +94,7 @@ module Mbeditor
       BUNDLE = "/mnt/data/bundle.md"
       import glob, hashlib, os, re, shutil, subprocess, sys, zipfile
       if not os.path.exists(BUNDLE):
-          BUNDLE = max(glob.glob(glob.escape(BUNDLE.rpartition("-bundle")[0]) + "-bundle*") or [BUNDLE], key=os.path.getmtime)
+          BUNDLE = max(glob.glob(glob.escape(re.split(r"-\d{8}-\d{4}|\.(md|zip)$", BUNDLE)[0]) + "*") or [BUNDLE], key=os.path.getmtime)
       if BUNDLE.endswith(".zip"):
           with zipfile.ZipFile(BUNDLE) as z: texts = [z.read(n).decode("utf-8") for n in sorted(z.namelist())]
       else:
@@ -211,10 +227,12 @@ module Mbeditor
     NO_SANDBOX = "With no sandbox, use the index below to pick files, and read only those between their " \
                  "`=== FILE: <path>` and `=== END FILE: <path> ===` lines."
 
-    # The editable part of the prompt: seeded into the workspace on first use,
-    # then read back verbatim. The unpack snippet, PROTOCOL, STOP and branch
-    # lines stay generated because they must stay correct.
-    PROMPT_FILE = "docs/mbeditor-ai-prompt.md"
+    # The editable part of the prompt, kept in tmp (never seeded into the
+    # project) and read back verbatim. The unpack snippet, PROTOCOL, STOP and
+    # branch lines stay generated because they must stay correct.
+    PROMPT_FILE = "tmp/mbeditor-ai-prompt.md"
+    # Read when PROMPT_FILE is absent: where earlier releases kept the text.
+    LEGACY_PROMPT_FILE = "docs/mbeditor-ai-prompt.md"
     MAX_PROMPT_BYTES = 64 * 1024
     # The minimal-code bullet is condensed from the ponytail skill (MIT).
     DEFAULT_INSTRUCTIONS = <<~'TEXT'.chomp
@@ -228,8 +246,8 @@ module Mbeditor
       - Reply format: the patch (pasted or downloaded, per step 5), then at most 3 one-line bullets (tests updated, tests suggested, dead code found, anything I must know). No restating the task, no walkthrough, no summary, no pasted code outside the patch.
     TEXT
 
-    # Exactly what every earlier release seeded into PROMPT_FILE. A file still
-    # equal to it was never edited, so it is upgraded to DEFAULT_INSTRUCTIONS.
+    # Exactly what every earlier release seeded into LEGACY_PROMPT_FILE. Text
+    # still equal to it was never edited, so it reads as DEFAULT_INSTRUCTIONS.
     LEGACY_DEFAULT = <<~'TEXT'.chomp
       Then:
       - Find code with `grep -rn` and `sed -n 'A,Bp'`. Print only the lines you need.
@@ -247,8 +265,13 @@ module Mbeditor
       Diff rules: git's own format only (`diff --git a/p b/p`, paths relative to the project root). Never use another patch format: no `*** Begin Patch`, no apply_patch, no `...` elisions, no line-number-only hunks. No prose inside the block.
     TEXT
 
-    def initialize(workspace_root)
+    # +name+ and +branch+ override the file name's parts (blank: the workspace
+    # folder and the current git branch); +timestamp+ false drops the stamp.
+    def initialize(workspace_root, name: nil, branch: nil, timestamp: true)
       @root = workspace_root.to_s.chomp("/")
+      @name = self.class.filename_safe(name).presence || self.class.filename_safe(File.basename(@root)).presence || "bundle"
+      @branch = self.class.filename_safe(branch).presence
+      @timestamp = timestamp
     end
 
     # The bundle's own header, minus the TASK: line and the branch line. +parts+
@@ -268,9 +291,11 @@ module Mbeditor
       "#{branch_line}#{header(parts)}TASK: "
     end
 
-    # Stamped once per instance, so a download's .md, .zip and part names agree.
+    # "<name>-<branch>-<stamp>.md", the branch and stamp parts dropped when
+    # absent. Stamped once per instance, so a download's .md, .zip and part
+    # names agree.
     def bundle_name
-      @bundle_name ||= "#{File.basename(@root)}-bundle-#{Time.now.strftime("%Y%m%d-%H%M")}.md"
+      @bundle_name ||= "#{[@name, file_branch, (Time.now.strftime("%Y%m%d-%H%M") if @timestamp)].compact.join("-")}.md"
     end
 
     # +full_paths+ are absolute, already through resolve_path. Returns
@@ -315,24 +340,28 @@ module Mbeditor
       { data: data, parts: docs.length, files: files, bytes: docs.sum(&:bytesize) }
     end
 
+    # The editable guidance: PROMPT_FILE, else the legacy docs file, else the
+    # default. Never writes.
+    def instructions
+      text = read_prompt(PROMPT_FILE) || read_prompt(LEGACY_PROMPT_FILE)
+      text.nil? || text.empty? || text.delete_prefix("\uFEFF").gsub("\r\n", "\n") == LEGACY_DEFAULT ? DEFAULT_INSTRUCTIONS : text
+    end
+
+    # The only write: PROMPT_FILE under tmp.
+    def save_instructions(text)
+      raise LimitExceededError, "Prompt is over #{MAX_PROMPT_BYTES / 1024} KB" if text.bytesize > MAX_PROMPT_BYTES
+
+      path = File.join(@root, PROMPT_FILE)
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, text)
+    end
+
     private
 
-    # Seeds the default on first use. A write failure (read-only FS) just means
-    # the default text is used, unedited.
-    def instructions
-      path = File.join(@root, PROMPT_FILE)
-      unless File.exist?(path)
-        FileUtils.mkdir_p(File.dirname(path))
-        File.write(path, "#{DEFAULT_INSTRUCTIONS}\n")
-      end
-      text = File.read(path, MAX_PROMPT_BYTES, mode: "rb").to_s.force_encoding(Encoding::UTF_8).scrub.rstrip
-      if text.delete_prefix("\uFEFF").gsub("\r\n", "\n") == LEGACY_DEFAULT
-        File.write(path, "#{DEFAULT_INSTRUCTIONS}\n")
-        return DEFAULT_INSTRUCTIONS
-      end
-      text.empty? ? DEFAULT_INSTRUCTIONS : text
+    def read_prompt(rel)
+      File.read(File.join(@root, rel), MAX_PROMPT_BYTES, mode: "rb").to_s.force_encoding(Encoding::UTF_8).scrub.rstrip
     rescue SystemCallError
-      DEFAULT_INSTRUCTIONS
+      nil
     end
 
     # Nil outside a git repo and on a detached HEAD, where there is no branch to pin.
@@ -351,7 +380,7 @@ module Mbeditor
       docs = walker.collect(doc_paths).reject { |e| doc_rank(e[:name]) > 3 }
       entries = (walker.collect(full_paths) + docs).uniq { |e| e[:name] }
                        .map { |e| e.merge(name: utf8(e[:name])) }
-                       .reject { |e| e[:name] == PROMPT_FILE || earlier_bundle?(e[:name]) }
+                       .reject { |e| [PROMPT_FILE, LEGACY_PROMPT_FILE].include?(e[:name]) || earlier_bundle?(e[:name]) }
                        .sort_by { |e| [doc_rank(e[:name]), e[:name]] }
       raise "Nothing to bundle" if entries.empty?
 
@@ -367,9 +396,22 @@ module Mbeditor
       [texty, skipped]
     end
 
-    # Any bundle saved in the workspace root: stamped, unstamped, "(1)" copies, .md or .zip.
+    # The branch in the file name: the override, else the current one (none on
+    # a detached HEAD or outside git).
+    def file_branch
+      return @file_branch if defined?(@file_branch)
+
+      current = GitService.current_branch(@root)
+      @file_branch = @branch || (current == "HEAD" ? nil : self.class.filename_safe(current).presence)
+    end
+
+    # Any bundle saved in the workspace root: "<name>-<branch>" (stamped or
+    # not), "<name>-<stamp>", or another branch's stamped one; "(1)" copies,
+    # .md or .zip. A plain "<name>-notes.md" is not one.
     def earlier_bundle?(name)
-      name.match?(/\A#{Regexp.escape(File.basename(@root))}-bundle[^\/]*\.(md|zip)\z/)
+      me = Regexp.escape(@name)
+      branch = file_branch ? "-#{Regexp.escape(file_branch)}(?:-#{STAMP})?|" : ""
+      name.match?(/\A#{me}(?:#{branch}-#{STAMP}|-[\w.-]+-#{STAMP})(?: \(\d+\))?\.(?:md|zip)\z/)
     end
 
     # Root *.md and docs/ are always offered, selected or not: they say what
