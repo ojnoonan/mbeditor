@@ -97,6 +97,8 @@ module Mbeditor
 
     # `base` is a seam for the Postgres test; callers use the default.
     def self.call(base = nil)
+      return { ok: false, error: "ActiveRecord is not loaded" } unless base || defined?(ActiveRecord::Base)
+
       base ||= ActiveRecord::Base
       base.connection_pool.with_connection do |conn|
         return { ok: false, error: "Not a PostgreSQL database (#{conn.adapter_name})" } unless conn.adapter_name.match?(/postg/i)

@@ -7,7 +7,7 @@ module Mbeditor
     test "a non-PostgreSQL database returns ok:false instead of raising" do
       result = DbStructureService.call
       assert_equal false, result[:ok]
-      assert_match(/PostgreSQL/, result[:error])
+      assert_match(/PostgreSQL|ActiveRecord/, result[:error])
     end
 
     test "available? is false for a non-PostgreSQL adapter" do
@@ -30,12 +30,15 @@ module Mbeditor
     class PostgresTest < Minitest::Test
       SCHEMA = "mbe_dbs_test"
 
-      class PgBase < ActiveRecord::Base
-        self.abstract_class = true
+      # Some CI legs boot the dummy without ActiveRecord at all.
+      if defined?(ActiveRecord::Base)
+        class PgBase < ActiveRecord::Base
+          self.abstract_class = true
+        end
       end
 
       def setup
-        skip "set MBEDITOR_PG_URL to run" unless ENV["MBEDITOR_PG_URL"]
+        skip "set MBEDITOR_PG_URL to run" unless ENV["MBEDITOR_PG_URL"] && defined?(PgBase)
         begin
           require "pg"
         rescue LoadError

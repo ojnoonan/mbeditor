@@ -2606,7 +2606,7 @@ module Mbeditor
       get "/mbeditor/db_structure"
       assert_response :success
       assert_equal false, json["ok"]
-      assert_match(/PostgreSQL/, json["error"])
+      assert_match(/PostgreSQL|ActiveRecord/, json["error"])
     end
 
     test "model_schema still accepts a namespaced constant" do
