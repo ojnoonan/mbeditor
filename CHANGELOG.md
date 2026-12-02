@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-03
+
+### Added
+- **Database panel** (PostgreSQL only): a read-only sidebar listing tables
+  (columns, primary, foreign, unique, check and exclusion constraints, indexes,
+  comments), views and materialized views with their current SQL, enums,
+  composite types and domains. Clicking one opens its DDL, as Postgres renders
+  it, in a read-only SQL tab. Queries run in a read-only, rolled-back
+  transaction with a 5 s statement timeout. The button only appears when the
+  app's database is Postgres.
+
+### Changed
+- The Migrations activity-bar icon is now a history clock, so the database
+  cylinder means the Database panel.
+
+### Fixed
+- Saving a file no longer freezes the host Rails server. A save under `app/`
+  makes the next request reload code, and the reload waited for every
+  in-flight editor request (lint, git, ruby-lsp, search, test runs) while all
+  other requests queued behind it; a stuck one meant a force-quit. Editor
+  requests now step aside while they wait on outside work. Measured: a host
+  request after a save with a 5 s lint running went from 4.09 s to 0.01 s.
+- A subprocess can no longer wedge a request thread forever after a timeout
+  (a grandchild holding the pipe), or deadlock on a large stdin.
+- A tab edited again while its save was still in flight stays marked unsaved,
+  instead of being shown as saved with the newer edits not on disk.
+- Two saves of the same file at once no longer share a temp file.
+- The tooltip on the search box's close button no longer covers the button
+  and swallows the click.
+
 ## [0.14.9] - 2026-12-01
 
 ### Added
