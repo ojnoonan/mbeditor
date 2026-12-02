@@ -83,7 +83,7 @@ module Mbeditor
       Open3.popen3("ri", "--no-pager", "--format=rdoc", @symbol) do |stdin, stdout, _stderr, wait_thr|
         stdin.close
         begin
-          Timeout.timeout(TIMEOUT_SECONDS) { out = stdout.read }
+          Mbeditor.without_reload_lock { Timeout.timeout(TIMEOUT_SECONDS) { out = stdout.read } }
         rescue Timeout::Error
           begin; Process.kill("TERM", wait_thr.pid); rescue StandardError; nil; end
         end

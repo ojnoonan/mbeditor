@@ -136,7 +136,7 @@ module Mbeditor
       until @doc_mutex.try_lock
         raise TimeoutError, "#{method} timed out waiting for the document lock" if remaining(deadline).zero?
 
-        sleep DOC_LOCK_POLL
+        Mbeditor.without_reload_lock { sleep DOC_LOCK_POLL }
       end
       begin
         yield
@@ -191,12 +191,14 @@ module Mbeditor
     QUEUE_POP_SUPPORTS_TIMEOUT = RUBY_VERSION >= "3.2"
 
     def pop_with_timeout(queue, timeout)
-      return queue.pop(timeout: timeout) if QUEUE_POP_SUPPORTS_TIMEOUT
+      Mbeditor.without_reload_lock do
+        return queue.pop(timeout: timeout) if QUEUE_POP_SUPPORTS_TIMEOUT
 
-      begin
-        Timeout.timeout(timeout) { queue.pop }
-      rescue Timeout::Error
-        nil
+        begin
+          Timeout.timeout(timeout) { queue.pop }
+        rescue Timeout::Error
+          nil
+        end
       end
     end
 

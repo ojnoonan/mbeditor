@@ -118,6 +118,7 @@ module Mbeditor
         testTimeout: (Mbeditor.configuration.test_timeout || 180).to_i,
         actionCableEnabled: action_cable_enabled?,
         jsSyntaxCheckAvailable: JsSyntaxCheckService.available?,
+        dbStructureAvailable: DbStructureService.available?,
         rubyLspAvailable: AvailabilityProbe.ruby_lsp(workspace_root),
         # "rg" | "git" | "grep". The tiers differ by 10-30x, and the usual
         # reason for a slow search is ripgrep being installed but absent from
@@ -1270,6 +1271,11 @@ module Mbeditor
     # GET /mbeditor/migrations — read-only migration status; never runs one.
     def migrations
       render json: MigrationStatusService.call(workspace_root)
+    end
+
+    # GET /mbeditor/db_structure — read-only Postgres structure as DDL text.
+    def db_structure
+      render json: DbStructureService.call
     end
 
     # GET /mbeditor/unused_methods — methods whose name appears nowhere else.

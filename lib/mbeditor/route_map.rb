@@ -58,6 +58,7 @@ module Mbeditor
     get    'routes',          to: 'editors#routes'
     get    'all_routes',      to: 'editors#all_routes'
     get    'migrations',      to: 'editors#migrations'
+    get    'db_structure',    to: 'editors#db_structure'
     get    'unused_methods',  to: 'editors#unused_methods'
     get    'changelog',       to: 'editors#changelog'
     get    'git_info',        to: 'editors#git_info'

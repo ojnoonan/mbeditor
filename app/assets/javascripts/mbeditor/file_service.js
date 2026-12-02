@@ -546,6 +546,10 @@ var FileService = (function () {
       .then(function(res) { return res.data; });
   }
 
+  function getDbStructure() {
+    return axios.get(window.mbeditorBasePath() + '/db_structure').then(function(res) { return res.data; });
+  }
+
   return {
     getWorkspace: getWorkspace,
     getTree: getTree,
@@ -595,6 +599,7 @@ var FileService = (function () {
     clearExceptions: clearExceptions,
     getRelatedFiles: getRelatedFiles,
     getModelSchema: getModelSchema,
+    getDbStructure: getDbStructure,
     getChangelog: getChangelog
   };
 })();

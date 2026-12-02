@@ -9,7 +9,8 @@ module Mbeditor
     class TimeoutError < StandardError; end
 
     CHUNK_BYTES = 64 * 1024
-    private_constant :CHUNK_BYTES
+    READER_GRACE = 2
+    private_constant :CHUNK_BYTES, :READER_GRACE
 
     # Known subprocess executables, by basename, mapped to a fixed audit Symbol.
     # Anything unlisted — including a host-configured command like
@@ -47,39 +48,57 @@ module Mbeditor
       opts = { pgroup: true }
       opts[:chdir] = chdir if chdir
 
-      Open3.popen3(env, *cmd, **opts) do |stdin, stdout, stderr, wait_thr|
-        stdin.write(stdin_data) if stdin_data
-        stdin.close
+      Mbeditor.without_reload_lock do
+        Open3.popen3(env, *cmd, **opts) do |stdin, stdout, stderr, wait_thr|
+          # Readers first: a child that fills its stdout before it has read all
+          # of stdin would otherwise deadlock against the write below.
+          out_thread = Thread.new { drain(stdout, max_bytes) { |v| out = v } }
+          err_thread = Thread.new { drain(stderr, max_bytes) { |v| err = v } }
 
-        out_thread = Thread.new { out = read_capped(stdout, max_bytes) }
-        err_thread = Thread.new { err = read_capped(stderr, max_bytes) }
+          begin
+            stdin.write(stdin_data) if stdin_data
+          rescue Errno::EPIPE
+            nil # child exited without reading it all; its status says why
+          ensure
+            stdin.close
+          end
 
-        # A deadline join rather than a timer thread: a timer racing normal
-        # exit could flag a timeout (and SIGKILL a recycled pid) after the
-        # process had already succeeded. The reader threads above keep the
-        # pipes drained meanwhile, so this cannot deadlock.
-        if timeout
-          deadline  = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-          timed_out = !wait_thr.join(timeout)
+          # A deadline join rather than a timer thread: a timer racing normal
+          # exit could flag a timeout (and SIGKILL a recycled pid) after the
+          # process had already succeeded. The reader threads above keep the
+          # pipes drained meanwhile, so this cannot deadlock.
+          if timeout
+            deadline  = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+            timed_out = !wait_thr.join(timeout)
 
-          # A grandchild that inherited the pipe holds it open after the child
-          # exits, so the unbounded joins below could outlive the process
-          # itself. Bound them by the same deadline the timer thread enforced.
-          remaining = [deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max
-          overrun   = !out_thread.join(remaining) || !err_thread.join(remaining)
+            # A grandchild that inherited the pipe holds it open after the child
+            # exits, so the unbounded joins below could outlive the process
+            # itself. Bound them by the same deadline the timer thread enforced.
+            remaining = [deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max
+            overrun   = !out_thread.join(remaining) || !err_thread.join(remaining)
 
-          if timed_out || overrun
-            begin
-              Process.kill("-KILL", wait_thr.pid)
-            rescue Errno::ESRCH
-              nil
+            if timed_out || overrun
+              begin
+                Process.kill("-KILL", wait_thr.pid)
+              rescue Errno::ESRCH
+                nil
+              end
             end
           end
-        end
 
-        out_thread.join
-        err_thread.join
-        exit_status = wait_thr.value
+          # A grandchild in another process group can still hold the pipes after
+          # the kill; close the read ends so the readers fail out instead of
+          # blocking the request forever.
+          # Without a timeout the caller accepted waiting on the child.
+          grace = timeout && READER_GRACE
+          [[out_thread, stdout], [err_thread, stderr]].each do |thread, io|
+            next if thread.join(grace)
+
+            io.close unless io.closed?
+            thread.join(grace)
+          end
+          exit_status = wait_thr.value
+        end
       end
 
       raise TimeoutError, "process timed out after #{timeout}s" if timed_out
@@ -93,6 +112,13 @@ module Mbeditor
                       tool: tool_symbol(cmd),
                       ms: ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round,
                       status: timed_out ? :timeout : (exit_status&.success? ? :ok : :error))
+    end
+
+    # IOError: the read end was closed under us after a kill; keep what we had.
+    def drain(io, max_bytes)
+      yield read_capped(io, max_bytes)
+    rescue IOError
+      nil
     end
 
     def read_capped(io, max_bytes)

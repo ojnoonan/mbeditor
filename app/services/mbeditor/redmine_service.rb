@@ -58,7 +58,7 @@ module Mbeditor
       request["X-Redmine-API-Key"] = api_key
       request["Accept"] = "application/json"
 
-      response = http.request(request)
+      response = Mbeditor.without_reload_lock { http.request(request) }
 
       raise "Redmine returned HTTP #{response.code} for issue ##{issue_id}" unless response.is_a?(Net::HTTPSuccess)
 

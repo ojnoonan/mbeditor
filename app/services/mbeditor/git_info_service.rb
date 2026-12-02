@@ -34,7 +34,7 @@ module Mbeditor
         # waiter at once. Waiting on the owner *thread* was the old mechanism,
         # but a Puma pool thread never exits, so join always ran to CACHE_TTL.
         begin
-          Timeout.timeout(CACHE_TTL) { flight.pop }
+          Mbeditor.without_reload_lock { Timeout.timeout(CACHE_TTL) { flight.pop } }
         rescue Timeout::Error
           nil
         end
@@ -69,6 +69,8 @@ module Mbeditor
       numstat_t  = Thread.new { safe_git(repo_path, "diff", "--numstat", "-z", "HEAD") }
       upstream_t = Thread.new { safe_git(repo_path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}") }
       base_t     = Thread.new { GitService.find_branch_base(repo_path, branch) }
+
+      Mbeditor.without_reload_lock { [status_t, numstat_t, upstream_t, base_t].each(&:join) }
 
       working_output, working_ok = status_t.value
       working_tree = working_ok ? GitService.parse_porcelain_status(working_output) : []
@@ -105,7 +107,7 @@ module Mbeditor
         end
       end
 
-      wave2.each_value(&:join)
+      Mbeditor.without_reload_lock { wave2.each_value(&:join) }
 
       if (ct = wave2[:counts])
         counts_output, counts_ok = ct.value

@@ -60,7 +60,7 @@ module Mbeditor
         if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
           raise @error_class, "could not acquire lock within #{@lock_timeout}s"
         end
-        sleep LOCK_RETRY_INTERVAL
+        Mbeditor.without_reload_lock { sleep LOCK_RETRY_INTERVAL }
       end
     end
   end

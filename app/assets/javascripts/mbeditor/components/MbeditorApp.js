@@ -799,6 +799,15 @@ var MbeditorApp = function MbeditorApp() {
   var hamlLintAvailable = _useState18d[0];
   var setHamlLintAvailable = _useState18d[1];
 
+  // null until /workspace answers, so a restored 'database' tab isn't
+  // bounced before we know.
+  var _useStateDb = useState(null);
+  var dbStructureAvailable = _useStateDb[0];
+  var setDbStructureAvailable = _useStateDb[1];
+  useEffect(function () {
+    if (dbStructureAvailable === false && activeSidebarTab === 'database') setActiveSidebarTab('explorer');
+  }, [dbStructureAvailable, activeSidebarTab]);
+
   var _useState18e = useState(false);
   var gitAvailable = _useState18e[0];
   var setGitAvailable = _useState18e[1];
@@ -1387,6 +1396,9 @@ var MbeditorApp = function MbeditorApp() {
       if (workspace && typeof workspace.hamlLintAvailable === 'boolean') {
         setHamlLintAvailable(workspace.hamlLintAvailable);
       }
+      if (workspace && typeof workspace.dbStructureAvailable === 'boolean') {
+        setDbStructureAvailable(workspace.dbStructureAvailable);
+      }
       if (workspace && typeof workspace.jsSyntaxCheckAvailable === 'boolean') {
         jsSyntaxCheckAvailableRef.current = workspace.jsSyntaxCheckAvailable;
       }
@@ -1577,7 +1589,7 @@ var MbeditorApp = function MbeditorApp() {
           return {
             id: p.id,
             activeTabId: p.activeTabId,
-            tabs: p.tabs.filter(function (t) { return !t.isCombinedDiff && !t.isCombinedView && !t.isUntitled; }).map(function (t) {
+            tabs: p.tabs.filter(function (t) { return !t.isCombinedDiff && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
               return {
                 id: t.id, path: t.path, name: t.name, dirty: t.dirty, viewState: t.viewState,
                 isPreview: !!t.isPreview, previewFor: t.previewFor || null,
@@ -2590,7 +2602,7 @@ var MbeditorApp = function MbeditorApp() {
         return {
           id: p.id,
           activeTabId: p.activeTabId,
-          tabs: p.tabs.filter(function(t) { return !t.isCombinedDiff && !t.isCombinedView && !t.isUntitled; }).map(function (t) {
+          tabs: p.tabs.filter(function(t) { return !t.isCombinedDiff && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
             return {
               id: t.id,
               path: t.path,
@@ -3322,7 +3334,9 @@ var MbeditorApp = function MbeditorApp() {
       noteLocalSave(tab.path, tab.content);
       // Reset the AVI clean baseline so undo past this save point shows dirty correctly.
       var _modelEntry = window.__mbeditorModels && window.__mbeditorModels[tab.path];
-      if (_modelEntry && _modelEntry.model && !_modelEntry.model.isDisposed()) {
+      // Only when nothing was typed while the request was in flight: on a slow
+      // server the buffer can be ahead of what reached disk.
+      if (_modelEntry && _modelEntry.model && !_modelEntry.model.isDisposed() && _modelEntry.model.getValue() === tab.content) {
         _modelEntry.cleanVersionId = _modelEntry.model.getAlternativeVersionId();
       }
       onSuccess();
@@ -3350,7 +3364,9 @@ var MbeditorApp = function MbeditorApp() {
       var newPanes = EditorStore.getState().panes.map(function (p) {
         if (p.id === paneId) {
           return _extends({}, p, { tabs: p.tabs.map(function (t) {
-              return t.id === tab.id ? _extends({}, t, { dirty: false, cleanContent: tab.content }) : t;
+              if (t.id !== tab.id) return t;
+              // Edited again while the save was in flight: still dirty against disk.
+              return _extends({}, t, { dirty: t.content !== tab.content, cleanContent: tab.content });
             }) });
         }
         return p;
@@ -4964,6 +4980,31 @@ var MbeditorApp = function MbeditorApp() {
     });
   };
 
+  // A DB object is a virtual, read-only SQL tab. Never persisted (see the
+  // isDbObject filters on save) so a restored session cannot refetch a path
+  // that names no file.
+  function openDbObjectTab(o) {
+    var id = 'mbeditor://db/' + o.kind + '/' + o.schema + '.' + o.name;
+    var st = EditorStore.getState();
+    var owner = st.panes.find(function (p) { return p.tabs.some(function (t) { return t.id === id; }); });
+    if (owner) {
+      EditorStore.setState({
+        panes: st.panes.map(function (p) { return p === owner ? Object.assign({}, p, { activeTabId: id }) : p; }),
+        focusedPaneId: owner.id
+      });
+      return;
+    }
+    var pane = st.panes.find(function (p) { return p.id === st.focusedPaneId; }) || st.panes[0];
+    if (!pane) return;
+    var newTab = { id: id, path: id, name: o.name, dirty: false, content: o.ddl, isDbObject: true, readOnly: true };
+    EditorStore.setState({
+      panes: st.panes.map(function (p) {
+        return p === pane ? Object.assign({}, p, { tabs: p.tabs.concat(newTab), activeTabId: id }) : p;
+      }),
+      focusedPaneId: pane.id
+    });
+  }
+
   var CHANGELOG_TAB_ID = 'mbeditor://changelog';
   function openChangelogTab() {
     var st = EditorStore.getState();
@@ -5465,6 +5506,16 @@ var MbeditorApp = function MbeditorApp() {
               title: "Migrations",
               onClick: function() { handleActivityBarClick('migrations'); }
             },
+            React.createElement("i", { className: "fas fa-history" })
+          ),
+          dbStructureAvailable === true && React.createElement(
+            "button",
+            {
+              type: "button",
+              className: "ide-activity-btn" + (!sidebarCollapsed && activeSidebarTab === 'database' ? ' active' : ''),
+              title: "Database",
+              onClick: function() { handleActivityBarClick('database'); }
+            },
             React.createElement("i", { className: "fas fa-database" })
           ),
           React.createElement(
@@ -5503,11 +5554,13 @@ var MbeditorApp = function MbeditorApp() {
           activeSidebarTab === 'rails' ? 'Rails' :
           activeSidebarTab === 'routes' ? 'Routes' :
           activeSidebarTab === 'migrations' ? 'Migrations' :
+          activeSidebarTab === 'database' ? 'Database' :
           activeSidebarTab === 'unused' ? 'Unused methods' : ''
         ),
         activeSidebarTab === 'migrations' && React.createElement(MigrationsPanel, {
           onOpenFile: function (path) { handleSelectFile(path, path.split('/').pop()); }
         }),
+        activeSidebarTab === 'database' && React.createElement(DatabasePanel, { onOpenObject: openDbObjectTab }),
         activeSidebarTab === 'unused' && React.createElement(UnusedMethodsPanel, {
           onOpenFile: function (path, line) { handleSelectFile(path, path.split('/').pop(), line); }
         }),

@@ -263,7 +263,9 @@ module Mbeditor
         end
 
         begin
-          io.each_line do |raw|
+          # gets, not each_line: only the blocking read may drop the reload
+          # lock; the row handling below can autoload constants.
+          while (raw = Mbeditor.without_reload_lock { io.gets })
             break if results.length >= max
 
             row = parse_line(tier, raw, root, pattern)
