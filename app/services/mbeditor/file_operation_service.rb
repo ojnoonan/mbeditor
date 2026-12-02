@@ -70,7 +70,9 @@ module Mbeditor
     # would replace it with a regular file, and linked-in files are supported.
     def atomic_write(path, content)
       target = link_target(path)
-      tmp = File.join(File.dirname(target), ".#{File.basename(target)}.mbeditor-tmp")
+      # Unique per writer: two saves of one file in flight used to share a tmp
+      # name, so one renamed the other's half-written file or failed outright.
+      tmp = File.join(File.dirname(target), ".#{File.basename(target)}.#{Process.pid}-#{Thread.current.object_id}.mbeditor-tmp")
       mode = File.stat(target).mode & 0o7777 if File.exist?(target)
       File.binwrite(tmp, content)
       File.chmod(mode, tmp) if mode

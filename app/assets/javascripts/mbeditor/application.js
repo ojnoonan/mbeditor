@@ -36,6 +36,7 @@
 //= require mbeditor/components/LogPanel
 //= require mbeditor/components/ProblemsPanel
 //= require mbeditor/components/MigrationsPanel
+//= require mbeditor/components/DatabasePanel
 //= require mbeditor/components/UnusedMethodsPanel
 //= require mbeditor/components/CodeReviewPanel
 //= require mbeditor/components/EditorPanel

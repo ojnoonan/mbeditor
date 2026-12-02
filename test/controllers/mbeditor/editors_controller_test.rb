@@ -2597,6 +2597,18 @@ module Mbeditor
       end
     end
 
+    test "workspace hides the database panel on a non-PostgreSQL database" do
+      get "/mbeditor/workspace"
+      assert_equal false, json["dbStructureAvailable"]
+    end
+
+    test "db_structure reports a non-PostgreSQL database instead of raising" do
+      get "/mbeditor/db_structure"
+      assert_response :success
+      assert_equal false, json["ok"]
+      assert_match(/PostgreSQL/, json["error"])
+    end
+
     test "model_schema still accepts a namespaced constant" do
       get "/mbeditor/model_schema", params: { model: "Admin::User" }
       assert_response :not_found

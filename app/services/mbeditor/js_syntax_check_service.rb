@@ -189,7 +189,7 @@ module Mbeditor
             ctx = context
             return nil unless ctx
 
-            result = ctx.eval(<<~JS)
+            result = v8_eval(ctx, <<~JS)
               (function () {
                 try {
                   Babel.transform(#{source.to_json}, { presets: ["react"], code: false });
@@ -235,12 +235,12 @@ module Mbeditor
             ctx = context
             return [] unless ctx
 
-            ctx.eval(LINT_HELPERS_JS) unless @lint_helpers_loaded
+            v8_eval(ctx, LINT_HELPERS_JS) unless @lint_helpers_loaded
             @lint_helpers_loaded = true
-            return [] unless ctx.eval("typeof __mbLint !== 'undefined'")
+            return [] unless v8_eval(ctx, "typeof __mbLint !== 'undefined'")
 
             names = whitelist(ctx, program, globals)
-            findings = ctx.eval("__mbLint.lint(#{source.to_json}, #{names.to_json}, #{MAX_SCOPE_FINDINGS})")
+            findings = v8_eval(ctx, "__mbLint.lint(#{source.to_json}, #{names.to_json}, #{MAX_SCOPE_FINDINGS})")
 
             @checks_run = (@checks_run || 0) + 1
             reset_context! if @checks_run >= MAX_CHECKS_PER_CONTEXT
@@ -269,7 +269,7 @@ module Mbeditor
         until MUTEX.try_lock
           return unavailable if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
 
-          sleep 0.005
+          Mbeditor.without_reload_lock { sleep 0.005 }
         end
 
         begin
@@ -277,6 +277,11 @@ module Mbeditor
         ensure
           MUTEX.unlock
         end
+      end
+
+      # V8 runs on the calling thread, so a slow eval would hold the reload lock.
+      def v8_eval(ctx, js)
+        Mbeditor.without_reload_lock { ctx.eval(js) }
       end
 
       def context
@@ -287,8 +292,8 @@ module Mbeditor
         return nil unless path
 
         ctx = ::MiniRacer::Context.new(timeout: EVAL_TIMEOUT_MS)
-        ctx.eval(File.read(path))
-        ctx.eval("if (typeof Babel === 'undefined') { throw new Error('Babel global missing'); }")
+        v8_eval(ctx, File.read(path))
+        v8_eval(ctx, "if (typeof Babel === 'undefined') { throw new Error('Babel global missing'); }")
         @checks_run = 0
         @context = ctx
       rescue StandardError => e
@@ -337,7 +342,7 @@ module Mbeditor
       end
 
       def collect_names(ctx, source)
-        Array(ctx.eval("__mbLint.collect(#{source.to_json})")).grep(String)
+        Array(v8_eval(ctx, "__mbLint.collect(#{source.to_json})")).grep(String)
       rescue StandardError
         []
       end

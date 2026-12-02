@@ -38,7 +38,7 @@ module Mbeditor
       key = "rubocop:#{Mbeditor.configuration.rubocop_command}"
       probe_cached(key) do
         cmd = rubocop_command(workspace_root)
-        _out, _err, status = Open3.capture3(*cmd, "--version")
+        _out, _err, status = Mbeditor.without_reload_lock { Open3.capture3(*cmd, "--version") }
         status.success?
       end
     end
@@ -47,7 +47,7 @@ module Mbeditor
       cmd = haml_lint_command(workspace_root)
       key = "haml_lint:#{cmd.join(' ')}"
       probe_cached(key) do
-        _out, _err, status = Open3.capture3(*cmd, "--version")
+        _out, _err, status = Mbeditor.without_reload_lock { Open3.capture3(*cmd, "--version") }
         status.success?
       end
     end
@@ -107,7 +107,7 @@ module Mbeditor
     def self.git(workspace_root)
       key = "git:#{workspace_root}"
       probe_cached(key) do
-        _out, _err, status = Open3.capture3("git", "-C", workspace_root.to_s, "rev-parse", "--is-inside-work-tree")
+        _out, _err, status = Mbeditor.without_reload_lock { Open3.capture3("git", "-C", workspace_root.to_s, "rev-parse", "--is-inside-work-tree") }
         status.success?
       end
     end
@@ -157,7 +157,7 @@ module Mbeditor
       # there is skipped without paying for a failed spawn.
       return false if path.include?("/") && !File.executable?(path)
 
-      _out, _err, status = Open3.capture3(path, "--version")
+      _out, _err, status = Mbeditor.without_reload_lock { Open3.capture3(path, "--version") }
       status.success?
     rescue StandardError
       false

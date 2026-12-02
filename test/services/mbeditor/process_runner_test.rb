@@ -129,6 +129,25 @@ module Mbeditor
       end
     end
 
+    def test_large_stdin_with_a_chatty_child_does_not_deadlock
+      big = "x" * (2 * 1024 * 1024)
+      result = Timeout.timeout(20) do
+        ProcessRunner.call(["bash", "-c", "head -c 1000000 /dev/zero | tr '\\0' y; cat >/dev/null"], stdin_data: big, timeout: 15)
+      end
+
+      assert_equal 1_000_000, result[:stdout].bytesize
+    end
+
+    def test_a_grandchild_in_another_group_holding_the_pipe_cannot_wedge_the_call
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      assert_raises(ProcessRunner::TimeoutError) do
+        ProcessRunner.call(["ruby", "-e", "spawn('sleep', '31', pgroup: true); sleep 31"], timeout: 1)
+      end
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 8
+    ensure
+      system("pkill", "-f", "^sleep 31$", out: File::NULL, err: File::NULL)
+    end
+
     def test_audit_records_a_nonzero_exit_as_error
       with_clean_audit_log do
         ProcessRunner.call(["bash", "-c", "exit 3"])

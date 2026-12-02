@@ -557,6 +557,8 @@ var EditorPanel = function EditorPanel(_ref) {
 
     } // end compound-extension else
 
+    if (tab.isDbObject) language = 'sql';
+
     if (language === 'image') return;
 
     lastAppliedExternalVersionRef.current = -1;
@@ -746,7 +748,7 @@ var EditorPanel = function EditorPanel(_ref) {
     // that guessed at the timing would miss the swap on a tab switch.
     window.dispatchEvent(new CustomEvent('mbeditor:active-editor'));
     // Apply read-only for paginated (truncated) files
-    if (tab.truncated) {
+    if (tab.truncated || tab.readOnly) {
       editor.updateOptions({ readOnly: true });
     }
     setEditorReady(true);
@@ -1539,9 +1541,9 @@ var EditorPanel = function EditorPanel(_ref) {
   // Apply read-only mode based on tab.truncated whenever the editor or truncated flag changes
   useEffect(function () {
     if (monacoRef.current) {
-      monacoRef.current.updateOptions({ readOnly: !!tab.truncated });
+      monacoRef.current.updateOptions({ readOnly: !!(tab.truncated || tab.readOnly) });
     }
-  }, [tab.truncated, editorReady]);
+  }, [tab.truncated, tab.readOnly, editorReady]);
 
   // Reset blame + test decorations when file path changes
   useEffect(function () {
