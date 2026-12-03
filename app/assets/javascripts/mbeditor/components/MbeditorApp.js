@@ -126,6 +126,7 @@ var DEFAULT_EDITOR_PREFS = {
   wordWrap: 'off',
   lineNumbers: 'on',
   renderWhitespace: 'none',
+  whitespaceHighContrast: false,
   scrollBeyondLastLine: false,
   minimap: false,
   bracketPairColorization: true,
@@ -2645,8 +2646,10 @@ var MbeditorApp = function MbeditorApp() {
   // preview). Set it here, not only in EditorPanel, or with no file open it
   // stays Monaco's default 'vs' and paints light-theme tokens on dark chrome.
   useEffect(function() {
-    if (monacoReady) window.monaco.editor.setTheme(editorPrefs.theme || 'vs-dark');
-  }, [monacoReady, editorPrefs.theme]);
+    if (!monacoReady) return;
+    window.MBEDITOR_setWhitespaceContrast(editorPrefs.whitespaceHighContrast === true);
+    window.monaco.editor.setTheme(editorPrefs.theme || 'vs-dark');
+  }, [monacoReady, editorPrefs.theme, editorPrefs.whitespaceHighContrast]);
 
   useEffect(function() {
     EditorStore.setState({ editorPrefs: editorPrefs });
@@ -4996,7 +4999,7 @@ var MbeditorApp = function MbeditorApp() {
     }
     var pane = st.panes.find(function (p) { return p.id === st.focusedPaneId; }) || st.panes[0];
     if (!pane) return;
-    var newTab = { id: id, path: id, name: o.name, dirty: false, content: o.ddl, isDbObject: true, readOnly: true };
+    var newTab = { id: id, path: id, name: o.schema === 'public' ? o.name : o.schema + '.' + o.name, dirty: false, content: o.ddl, isDbObject: true, readOnly: true };
     EditorStore.setState({
       panes: st.panes.map(function (p) {
         return p === pane ? Object.assign({}, p, { tabs: p.tabs.concat(newTab), activeTabId: id }) : p;

@@ -37,24 +37,37 @@ function DatabasePanel(props) {
         return o.kind === k[0] && (!needle || (o.schema + '.' + o.name).toLowerCase().indexOf(needle) !== -1);
       });
       if (items.length === 0) return;
-      rows.push({ type: 'group', key: 'g:' + k[0], kind: k[0], label: k[1], count: items.length });
-      if (!collapsed[k[0]]) items.forEach(function (o) { rows.push({ type: 'object', key: o.kind + ':' + o.schema + '.' + o.name, o: o }); });
+      rows.push({ type: 'group', key: 'g:' + k[0], id: k[0], label: k[1], count: items.length });
+      if (collapsed[k[0]]) return;
+      var bySchema = {};
+      items.forEach(function (o) { (bySchema[o.schema] = bySchema[o.schema] || []).push(o); });
+      var schemas = Object.keys(bySchema);
+      if (schemas.length === 1) {
+        items.forEach(function (o) { rows.push({ type: 'object', key: o.kind + ':' + o.schema + '.' + o.name, o: o }); });
+        return;
+      }
+      schemas.forEach(function (schema) {
+        var id = k[0] + ':' + schema;
+        rows.push({ type: 'group', key: 'g:' + id, id: id, label: schema, count: bySchema[schema].length, nested: true });
+        if (!collapsed[id]) bySchema[schema].forEach(function (o) { rows.push({ type: 'object', key: o.kind + ':' + o.schema + '.' + o.name, o: o, nested: true }); });
+      });
     });
   }
 
   var renderRow = function renderRow(row, style) {
     if (row.type === 'group') {
       return VirtualRows.groupHeader({
-        label: row.label, count: row.count, collapsed: !!collapsed[row.kind],
-        onToggle: function () { toggle(row.kind); }
-      }, style);
+        label: row.label, count: row.count, collapsed: !!collapsed[row.id],
+        onToggle: function () { toggle(row.id); }
+      }, row.nested ? Object.assign({}, style, { paddingLeft: 20 }) : style);
     }
     var o = row.o;
     return React.createElement('div', {
-      className: 'search-result-item', style: style, title: o.schema + '.' + o.name,
+      className: 'search-result-item', style: row.nested ? Object.assign({}, style, { paddingLeft: 36 }) : style,
+      title: o.schema + '.' + o.name,
       onClick: function () { props.onOpenObject(o); }
     },
-      React.createElement('span', { className: 'search-result-text' }, o.schema === 'public' ? o.name : o.schema + '.' + o.name)
+      React.createElement('span', { className: 'search-result-text' }, row.nested || o.schema === 'public' ? o.name : o.schema + '.' + o.name)
     );
   };
 

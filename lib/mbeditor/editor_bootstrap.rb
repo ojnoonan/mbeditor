@@ -157,17 +157,22 @@ module Mbeditor
                 });
               }
               // Whitespace marks default to a faint tint in every theme. Give
-              // each theme, built-in ones included, one muted grey mark colour;
-              // inherit:true keeps everything else as it was.
-              if (window.monaco) {
+              // each theme, built-in ones included, one mark colour: muted grey,
+              // or near-black/near-white for the "High-contrast whitespace"
+              // setting. It has to be a theme colour, not CSS: the SVG
+              // whitespace renderer bakes it in. inherit:true keeps the rest.
+              window.MBEDITOR_setWhitespaceContrast = function(high) {
+                if (!window.monaco) return;
                 var wsLight = { 'vs': 1, 'hc-light': 1 };
                 var baseOf = function(id) { var t = window.MBEDITOR_CUSTOM_THEMES && window.MBEDITOR_CUSTOM_THEMES[id]; return t ? t.base : id; };
                 ['vs', 'vs-dark', 'hc-black', 'hc-light'].concat(Object.keys(window.MBEDITOR_CUSTOM_THEMES || {})).forEach(function(id) {
                   var def = Object.assign({ base: baseOf(id), inherit: true, rules: [] }, window.MBEDITOR_CUSTOM_THEMES && window.MBEDITOR_CUSTOM_THEMES[id]);
-                  def.colors = Object.assign({}, def.colors, { 'editorWhitespace.foreground': wsLight[def.base] ? '#a0a4ab' : '#6b717d' });
+                  var light = wsLight[def.base];
+                  def.colors = Object.assign({}, def.colors, { 'editorWhitespace.foreground': high ? (light ? '#2b2f36' : '#e6e9ef') : (light ? '#a0a4ab' : '#6b717d') });
                   window.monaco.editor.defineTheme(id, def);
                 });
-              }
+              };
+              window.MBEDITOR_setWhitespaceContrast(false);
               _monacoResolve();
             };
             monacoScript.onerror = function() {

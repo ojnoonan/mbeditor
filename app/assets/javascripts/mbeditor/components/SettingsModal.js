@@ -39,6 +39,7 @@ var SETTINGS_ROWS = [
   { key: 'renderWhitespace', type: 'select', label: 'Whitespace', title: 'Render whitespace characters visually — None, Selection only, Boundary (leading/trailing), or All', def: 'none', options: [
     ['none', 'None'], ['selection', 'Selection'], ['boundary', 'Boundary'], ['all', 'All']
   ] },
+  { key: 'whitespaceHighContrast', type: 'checkbox', label: 'High-contrast whitespace', title: 'Draw whitespace marks (spaces, tabs) in a bright colour instead of muted grey' },
   { key: 'minimap', type: 'checkbox', label: 'Minimap', title: 'Show a scaled-down overview of the file on the right edge of the editor' },
   { key: 'scrollBeyondLastLine', type: 'checkbox', label: 'Scroll past end', title: 'Allow scrolling past the last line so it can be positioned at the top of the viewport' },
   { key: 'bracketPairColorization', type: 'checkbox', label: 'Bracket colors', title: 'Colorize matching bracket pairs with distinct colors to make nesting easier to read' },
