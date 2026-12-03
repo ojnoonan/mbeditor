@@ -127,6 +127,7 @@ var DEFAULT_EDITOR_PREFS = {
   lineNumbers: 'on',
   renderWhitespace: 'none',
   whitespaceHighContrast: false,
+  indentRainbow: false,
   scrollBeyondLastLine: false,
   minimap: false,
   bracketPairColorization: true,

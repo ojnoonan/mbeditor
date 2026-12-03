@@ -959,6 +959,12 @@ dialog.mb-dialog-light::backdrop { background: rgba(0, 0, 0, 0.45); }
   z-index: 2000 !important;
 }
 
+/* "Indent rainbow" setting (attachIndentRainbow in editor_plugins.js). */
+.monaco-editor .mb-indent-rainbow-0 { background-color: rgba(255, 255, 64, 0.09); }
+.monaco-editor .mb-indent-rainbow-1 { background-color: rgba(127, 255, 127, 0.09); }
+.monaco-editor .mb-indent-rainbow-2 { background-color: rgba(255, 127, 255, 0.09); }
+.monaco-editor .mb-indent-rainbow-3 { background-color: rgba(79, 236, 236, 0.09); }
+
 /* Button tooltips (find widget etc.). Near the viewport edge Monaco measures
    them squeezed, the label wraps to two lines, and the taller box lands on the
    very button it labels, swallowing the click. Monaco sets pre-wrap inline,

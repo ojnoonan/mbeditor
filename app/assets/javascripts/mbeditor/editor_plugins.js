@@ -1018,6 +1018,55 @@
     return true;
   }
 
+  // Indent rainbow: tints each indentation step of a line's leading whitespace.
+  // Only the visible lines are decorated, so the cost is one screen per repaint
+  // however long the file is.
+  var INDENT_RAINBOW_COLORS = 4;
+  function attachIndentRainbow(editor) {
+    var decorations = editor.createDecorationsCollection();
+    var frame = 0;
+    var paint = function () {
+      frame = 0;
+      var model = editor.getModel();
+      if (!model) { decorations.clear(); return; }
+      var tabSize = model.getOptions().tabSize;
+      var list = [];
+      editor.getVisibleRanges().forEach(function (r) {
+        for (var ln = r.startLineNumber; ln <= r.endLineNumber; ln++) {
+          var text = model.getLineContent(ln);
+          var width = 0, level = 0, start = 0;
+          for (var i = 0; i < text.length && (text[i] === ' ' || text[i] === '\t'); i++) {
+            width += text[i] === '\t' ? tabSize - (width % tabSize) : 1;
+            if (width % tabSize !== 0) continue;
+            list.push({
+              range: new window.monaco.Range(ln, start + 1, ln, i + 2),
+              options: { inlineClassName: 'mb-indent-rainbow-' + (level % INDENT_RAINBOW_COLORS) }
+            });
+            level++;
+            start = i + 1;
+          }
+        }
+      });
+      decorations.set(list);
+    };
+    var schedule = function () { if (!frame) frame = requestAnimationFrame(paint); };
+    var subs = [
+      editor.onDidChangeModel(schedule),
+      editor.onDidChangeModelContent(schedule),
+      editor.onDidChangeModelOptions(schedule),
+      editor.onDidScrollChange(schedule),
+      editor.onDidLayoutChange(schedule)
+    ];
+    paint();
+    return {
+      dispose: function () {
+        if (frame) cancelAnimationFrame(frame);
+        subs.forEach(function (s) { s.dispose(); });
+        decorations.clear();
+      }
+    };
+  }
+
   function attachEditorFeatures(editor, language) {
     var model = editor && editor.getModel ? editor.getModel() : null;
     if (!model) {
@@ -3138,6 +3187,7 @@
   window.MbeditorEditorPlugins = {
     registerGlobalExtensions: registerGlobalExtensions,
     attachEditorFeatures: attachEditorFeatures,
+    attachIndentRainbow: attachIndentRainbow,
     // The one place that decides ruby-lsp is unwell. Anything outside this file
     // that talks to the bridge reports its failures here rather than writing
     // the window flags itself.
