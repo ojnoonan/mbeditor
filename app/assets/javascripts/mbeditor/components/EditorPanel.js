@@ -1346,6 +1346,13 @@ var EditorPanel = function EditorPanel(_ref) {
     }
   }, [editorPrefs]);
 
+  useEffect(function () {
+    var editor = monacoRef.current;
+    if (!editor || !editorPrefs.indentRainbow) return;
+    var rainbow = window.MbeditorEditorPlugins.attachIndentRainbow(editor);
+    return function () { rainbow.dispose(); };
+  }, [editorPrefs.indentRainbow, editorReady]);
+
   // Toggle vim mode when editorPrefs.vimMode changes
   useEffect(function () {
     var editor = monacoRef.current;
