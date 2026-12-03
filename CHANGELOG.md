@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.1] - 2026-12-03
+
+### Added
+- **Indent rainbow** setting: tints each level of a line's leading
+  indentation in its own colour (four, cycling). Only visible lines are
+  coloured, so long files stay fast.
+- **High-contrast whitespace** setting: whitespace marks are drawn near-white
+  on dark themes and near-black on light ones instead of muted grey.
+
+### Changed
+- **Database panel**: when a kind spans several schemas, each schema gets its
+  own collapsible group (`classroom` › `student`, `teacher`). Tabs are titled
+  `classroom.teacher`; objects in `public` keep the bare name.
+
 ## [0.15.0] - 2026-12-03
 
 ### Added
