@@ -235,6 +235,10 @@ function aiClock() {
 
 var AI_GROUP_PEEK = 3;
 
+// The apply queue outlives the dialog: closing and reopening it keeps the
+// entries, until the page reloads.
+var aiKeptQueue = { queue: [], selId: null, nextId: 1, pasted: 0 };
+
 var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var h = React.createElement;
   var treeData = _ref.treeData || [];
@@ -318,13 +322,13 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     setMigrated(true);
   }, []);
 
-  // Apply queue (component state only). qRef mirrors it so a sequence of
+  // Apply queue, restored from aiKeptQueue. qRef mirrors it so a sequence of
   // applies reads what the previous step wrote.
-  var _queue = React.useState([]);
+  var _queue = React.useState(aiKeptQueue.queue);
   var queue = _queue[0];
   var setQueue = _queue[1];
-  var qRef = React.useRef([]);
-  var _selId = React.useState(null);
+  var qRef = React.useRef(aiKeptQueue.queue);
+  var _selId = React.useState(aiKeptQueue.selId);
   var selId = _selId[0];
   var setSelId = _selId[1];
   var _draft = React.useState('');
@@ -333,8 +337,8 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var _result = React.useState({ text: '', error: false, busy: false });
   var result = _result[0];
   var setResult = _result[1];
-  var nextId = React.useRef(1);
-  var pastedCount = React.useRef(0);
+  var nextId = React.useRef(aiKeptQueue.nextId);
+  var pastedCount = React.useRef(aiKeptQueue.pasted);
 
   var knownPaths = React.useMemo(function () { return aiKnownPaths(treeData, {}); }, [treeData]);
 
@@ -600,6 +604,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
 
   var upd = function (id, fields) {
     qRef.current = qRef.current.map(function (e) { return e.id === id ? Object.assign({}, e, fields) : e; });
+    aiKeptQueue.queue = qRef.current;
     setQueue(qRef.current);
   };
   var entryOf = function (id) { return qRef.current.filter(function (e) { return e.id === id; })[0]; };
@@ -647,6 +652,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       qRef.current = qRef.current.concat({ id: id, name: name, patch: it.text, status: 'checking' });
       return id;
     });
+    aiKeptQueue.queue = qRef.current;
     setQueue(qRef.current);
     setSelId(function (cur) { return cur || ids[0]; });
     ids.forEach(checkEntry);
@@ -676,6 +682,20 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       return chain.then(function () { return checkEntry(e.id); });
     }, Promise.resolve());
   };
+
+  // The queue itself is written to aiKeptQueue beside every setQueue, so an
+  // apply that closes the dialog in the same tick is still kept.
+  React.useEffect(function () {
+    Object.assign(aiKeptQueue, { selId: selId, nextId: nextId.current, pasted: pastedCount.current });
+  }, [queue, selId]);
+
+  // Reopened: an entry not yet applied may no longer match the workspace, and
+  // one still checking when the dialog closed never got its answer.
+  React.useEffect(function () {
+    qRef.current.filter(function (e) { return e.status !== 'applied'; }).reduce(function (chain, e) {
+      return chain.then(function () { return checkEntry(e.id); });
+    }, Promise.resolve());
+  }, []);
 
   // Resolves true when the entry was applied. Closing is left to the caller.
   var applyEntry = function (id, skipConflicts) {
@@ -937,6 +957,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
           onClick: function (ev) {
             ev.stopPropagation();
             qRef.current = qRef.current.filter(function (q) { return q.id !== e.id; });
+            aiKeptQueue.queue = qRef.current;
             setQueue(qRef.current);
             if (selId === e.id) setSelId(qRef.current[0] ? qRef.current[0].id : null);
           }
