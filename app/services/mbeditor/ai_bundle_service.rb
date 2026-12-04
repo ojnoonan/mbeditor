@@ -72,7 +72,10 @@ module Mbeditor
       str.to_s.scrub.gsub(/[^\w.-]+/, "-").gsub(/\A[-.]+|[-.]+\z/, "")
     end
 
-    STAMP = '\d{8}-\d{4}'
+    DEFAULT_NAME = "{project}-{branch}-{timestamp}"
+    # What each placeholder looks like in a finished name, for earlier_bundle?.
+    PLACEHOLDER_SHAPES = { "date" => '\d{8}', "time" => '\d{4}', "timestamp" => '\d{8}-\d{4}' }.freeze
+    PLACEHOLDERS = (%w[project branch] + PLACEHOLDER_SHAPES.keys).freeze
 
     # "<name>-<branch>-<stamp>.md" -> "<name>-<branch>-<stamp>-K-of-N.md"
     def self.part_filename(filename, part, parts)
@@ -93,8 +96,14 @@ module Mbeditor
     UNPACK_SNIPPET = <<~'PY'
       BUNDLE = "/mnt/data/bundle.md"
       import glob, hashlib, os, re, shutil, subprocess, sys, zipfile
+      def is_bundle(p):
+          try:
+              z = zipfile.ZipFile(p) if p.endswith(".zip") else None
+              return b"STOP. Do not read, open, print or summarise" in (z.open(sorted(z.namelist())[0]) if z else open(p, "rb")).read(4096)
+          except Exception: return False
       if not os.path.exists(BUNDLE):
-          BUNDLE = max(glob.glob(glob.escape(re.split(r"-\d{8}-\d{4}|\.(md|zip)$", BUNDLE)[0]) + "*") or [BUNDLE], key=os.path.getmtime)
+          d = glob.escape(os.path.dirname(BUNDLE))
+          BUNDLE = max(filter(is_bundle, glob.glob(d + "/*.md") + glob.glob(d + "/*.zip")), key=os.path.getmtime, default=BUNDLE)
       if BUNDLE.endswith(".zip"):
           with zipfile.ZipFile(BUNDLE) as z: texts = [z.read(n).decode("utf-8") for n in sorted(z.namelist())]
       else:
@@ -132,6 +141,7 @@ module Mbeditor
           sys.path.insert(0, os.getcwd()); sys.modules.pop("mbtools", None)
           from mbtools import *
       print(f"{'kept ./project (same upload)' if keep else f'unpacked {n} files into ./project'}; helper ready: defs() uses() tests_for() refs() show() rebuild()")
+      if not keep: print("NOTE: edits from earlier replies in this chat are NOT in ./project. If you already sent patches in this chat, say so in one bullet.")
     PY
 
     # The search helper, written next to ./project by the snippet (never inside
@@ -213,10 +223,10 @@ module Mbeditor
       1. At the start of every turn, if `git -C project status --porcelain` prints anything, those edits were already delivered: commit them (step 4's commit command) before anything else.
       2. Search with the helper (`defs`, `uses`, `tests_for`, `refs`, `show`) and `rg -n` inside ./project (`git -C project grep -n` if rg is missing). Never `grep -r`, never print whole files, read windows of at most ~80 lines.
       3. Edit the files in ./project.
-      4. If `git -C project status --porcelain` prints nothing, write no patch and reply "no changes". Otherwise commit: `git -C project add -A && git -C project -c user.name=bundle -c user.email=bundle@example.invalid commit -qm reply`, then write the patch: `git -C project diff HEAD~1 HEAD > /mnt/data/mbeditor-N.patch` (N = 1, 2, 3 ... one per reply in this chat). Check it: `git -C project apply --check -R /mnt/data/mbeditor-N.patch`. If that fails, fix the files, amend the commit and write the patch again.
-      5. Deliver only the patch, never replacement or whole files, a zip, or file contents. If it is 150 lines or fewer, paste it byte-for-byte in one ```diff block for me to copy. If it is longer, give it as the mbeditor-N.patch download instead.
+      4. If `git -C project status --porcelain` prints nothing, write no patch and reply "no changes". Otherwise commit: `git -C project add -A && git -C project -c user.name=bundle -c user.email=bundle@example.invalid commit -qm reply`, then write the patch: `git -C project diff --full-index HEAD~1 HEAD > /mnt/data/mbeditor-N.patch` (N = 1, 2, 3 ... one per reply in this chat). Check it: `git -C project apply --check -R /mnt/data/mbeditor-N.patch`. If that fails, fix the files, amend the commit and write the patch again.
+      5. Deliver only the patch, never replacement or whole files, a zip, or file contents. Always save it as /mnt/data/mbeditor-N.patch and give it as a download. Never retype or paste a patch in chat: retyping changes whitespace and breaks it.
       6. Each patch holds only the changes since the previous reply. When N > 1, say "apply after mbeditor-(N-1).patch".
-      7. If I say a patch failed, I applied only part of it, or I edited files since, ask me to export and upload a fresh bundle. Never hand-edit a diff.
+      7. If I say a patch failed, ask me for the error the editor showed. Ask for a fresh bundle only if it says it does not know the base or there is a conflict. Never hand-edit a diff.
       8. If ./project or the uploaded bundle is no longer available to you (for example the sandbox reset), stop and ask me to re-upload it. Never guess file contents.
       9. Rerunning the snippet is harmless: ./project is kept unless the upload is new.
     TEXT
@@ -265,13 +275,12 @@ module Mbeditor
       Diff rules: git's own format only (`diff --git a/p b/p`, paths relative to the project root). Never use another patch format: no `*** Begin Patch`, no apply_patch, no `...` elisions, no line-number-only hunks. No prose inside the block.
     TEXT
 
-    # +name+ and +branch+ override the file name's parts (blank: the workspace
-    # folder and the current git branch); +timestamp+ false drops the stamp.
-    def initialize(workspace_root, name: nil, branch: nil, timestamp: true)
+    # +name+ is a file-name template: {project} (workspace folder), {branch}
+    # (empty on a detached HEAD or outside git), {date} YYYYMMDD, {time} HHMM,
+    # {timestamp} YYYYMMDD-HHMM. Blank means DEFAULT_NAME.
+    def initialize(workspace_root, name: nil)
       @root = workspace_root.to_s.chomp("/")
-      @name = self.class.filename_safe(name).presence || self.class.filename_safe(File.basename(@root)).presence || "bundle"
-      @branch = self.class.filename_safe(branch).presence
-      @timestamp = timestamp
+      @template = name.to_s.strip.presence || DEFAULT_NAME
     end
 
     # The bundle's own header, minus the TASK: line and the branch line. +parts+
@@ -291,11 +300,10 @@ module Mbeditor
       "#{branch_line}#{header(parts)}TASK: "
     end
 
-    # "<name>-<branch>-<stamp>.md", the branch and stamp parts dropped when
-    # absent. Stamped once per instance, so a download's .md, .zip and part
-    # names agree.
+    # The template resolved, plus ".md". Stamped once per instance, so a
+    # download's .md, .zip and part names agree.
     def bundle_name
-      @bundle_name ||= "#{[@name, file_branch, (Time.now.strftime("%Y%m%d-%H%M") if @timestamp)].compact.join("-")}.md"
+      @bundle_name ||= "#{tidy(@template.gsub(/\{(\w+)\}/) { PLACEHOLDERS.include?($1) ? self.class.filename_safe(placeholder_value($1)) : $& }).presence || "bundle"}.md"
     end
 
     # +full_paths+ are absolute, already through resolve_path. Returns
@@ -322,12 +330,14 @@ module Mbeditor
       skipped = skipped.sort_by { |e| e[:name] }
 
       files = 0
+      texts = []
       docs = groups.each_with_index.map do |group, i|
         included = []
         group.each do |e|
           text = read_text(e)
           text ? included << [e[:name], text] : skipped << e.merge(reason: "binary or not UTF-8")
         end
+        texts.concat(included.map(&:last))
         files += included.length
         render(included, skipped.sort_by { |e| e[:name] }, i + 1, groups.length)
       end
@@ -337,6 +347,15 @@ module Mbeditor
              else
                ZipWriter.write(docs.each_with_index.map { |md, i| [self.class.part_filename(bundle_name, i + 1, docs.length), md] })
              end
+      # The base a returned diff is merged against. Best effort: a read-only
+      # tmp must not fail the download.
+      begin
+        store = AiBlobStore.new(@root)
+        store.record_branch(texts.map { |t| store.put(t) }, GitService.current_branch(@root))
+        store.prune!
+      rescue SystemCallError
+        nil
+      end
       { data: data, parts: docs.length, files: files, bytes: docs.sum(&:bytesize) }
     end
 
@@ -396,22 +415,43 @@ module Mbeditor
       [texty, skipped]
     end
 
-    # The branch in the file name: the override, else the current one (none on
-    # a detached HEAD or outside git).
-    def file_branch
-      return @file_branch if defined?(@file_branch)
-
-      current = GitService.current_branch(@root)
-      @file_branch = @branch || (current == "HEAD" ? nil : self.class.filename_safe(current).presence)
+    def placeholder_value(key)
+      @now ||= Time.now
+      case key
+      when "project" then File.basename(@root)
+      when "branch" then (b = GitService.current_branch(@root)) == "HEAD" ? "" : b.to_s
+      when "date" then @now.strftime("%Y%m%d")
+      when "time" then @now.strftime("%H%M")
+      when "timestamp" then @now.strftime("%Y%m%d-%H%M")
+      end
     end
 
-    # Any bundle saved in the workspace root: "<name>-<branch>" (stamped or
-    # not), "<name>-<stamp>", or another branch's stamped one; "(1)" copies,
-    # .md or .zip. A plain "<name>-notes.md" is not one.
+    # One filename-safe token with runs of "-" collapsed, so an empty branch
+    # leaves no "--".
+    def tidy(str)
+      self.class.filename_safe(str).gsub(/-{2,}/, "-")
+    end
+
+    # Any bundle saved in the workspace root, .md or .zip, "(1)" copies and
+    # "-K-of-N" parts included: the template as a regex. {project} is this
+    # workspace's own name, so a template that is only {branch} cannot swallow
+    # every other root file. A dash before {branch} folds into it, so an empty
+    # branch still matches.
     def earlier_bundle?(name)
-      me = Regexp.escape(@name)
-      branch = file_branch ? "-#{Regexp.escape(file_branch)}(?:-#{STAMP})?|" : ""
-      name.match?(/\A#{me}(?:#{branch}-#{STAMP}|-[\w.-]+-#{STAMP})(?: \(\d+\))?\.(?:md|zip)\z/)
+      rx = +""
+      @template.split(/(\{\w+\})/).each do |tok|
+        key = tok[/\A\{(\w+)\}\z/, 1]
+        next rx << Regexp.escape(tok.gsub(/[^\w.-]+/, "-").gsub(/-{2,}/, "-")) unless PLACEHOLDERS.include?(key)
+
+        shape = PLACEHOLDER_SHAPES[key] || (key == "project" ? Regexp.escape(self.class.filename_safe(File.basename(@root))) : "[\\w.-]*")
+        if key == "branch" && rx.end_with?('\-')
+          rx.chomp!('\-')
+          rx << "(?:-#{shape})?"
+        else
+          rx << shape
+        end
+      end
+      name.match?(/\A#{rx}(?:-\d+-of-\d+)?(?: \(\d+\))?\.(?:md|zip)\z/)
     end
 
     # Root *.md and docs/ are always offered, selected or not: they say what

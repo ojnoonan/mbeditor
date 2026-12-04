@@ -357,16 +357,19 @@ module Mbeditor
       render json: { error: e.message }, status: :unprocessable_content
     end
 
-    # GET /mbeditor/ai_bundle?paths[]=a — the selection as one download for a
-    # web chat: a .md, or with split=1 a .zip of parts when it is too big for one file.
+    # POST /mbeditor/ai_bundle, JSON { paths: [...], split:, name:, prompt: } — the selection as one download for a
+    # web chat (POST because a big selection overflows a GET URL): a .md, or with split=1 a .zip of parts when it is too big for one file.
     # prompt=1 returns only the message to paste alongside it, for the file the
     # same selection would download.
     def ai_bundle
-      service = AiBundleService.new(workspace_root, name: params[:name], branch: params[:branch],
-                                                    timestamp: params[:timestamp] != "0")
+      service = AiBundleService.new(workspace_root, name: params[:name])
       bundle_name = service.bundle_name
+      filename_header = ->(n) { response.headers["X-Mbeditor-Bundle-Filename"] = n > 1 ? AiBundleService.zip_filename(bundle_name) : bundle_name }
       requested = Array(params[:paths]).map(&:to_s).reject(&:blank?)
-      return render plain: service.prompt if params[:prompt].present? && requested.empty?
+      if params[:prompt].present? && requested.empty?
+        filename_header.call(1)
+        return render plain: service.prompt
+      end
       return render json: { error: "No paths given" }, status: :bad_request if requested.empty?
 
       resolved = requested.map { |p| resolve_path(p) }
@@ -374,11 +377,12 @@ module Mbeditor
       missing = first_missing(requested, resolved)
       return render json: { error: "Not found: #{missing}" }, status: :not_found if missing
 
-      split = params[:split] == "1"
+      split = %w[1 true].include?(params[:split].to_s)
       if params[:prompt].present?
         plan = service.plan(resolved, split: split)
         response.headers["X-Mbeditor-Bundle-Parts"] = plan[:parts].to_s
         response.headers["X-Mbeditor-Bundle-Bytes"] = plan[:bytes].to_s
+        filename_header.call(plan[:parts])
         return render plain: service.prompt(plan[:parts])
       end
 
@@ -387,6 +391,7 @@ module Mbeditor
       response.headers["X-Mbeditor-Bundle-Parts"] = bundle[:parts].to_s
       response.headers["X-Mbeditor-Bundle-Files"] = bundle[:files].to_s
       response.headers["X-Mbeditor-Bundle-Bytes"] = bundle[:bytes].to_s
+      filename_header.call(bundle[:parts])
       send_data bundle[:data], type: zipped ? "application/zip" : "text/markdown", disposition: "attachment",
                                filename: zipped ? AiBundleService.zip_filename(bundle_name) : bundle_name
     rescue AiBundleService::LimitExceededError => e
@@ -428,17 +433,22 @@ module Mbeditor
       render json: { error: e.message }, status: :unprocessable_content
     end
 
-    # POST /mbeditor/apply_patch — JSON { patch:, check: } where check (the
-    # default) validates and lists the files without writing anything. Non-GET,
-    # so verify_mbeditor_client guards it.
+    # POST /mbeditor/apply_patch — JSON { patch:, check:, skip_conflicts: } where
+    # check (the default) validates and lists the files without writing anything.
+    # Per-file conflicts are a 200 with ok: false; unless skip_conflicts, a real
+    # apply that finds one writes nothing and is a 422. Non-GET, so
+    # verify_mbeditor_client guards it.
     def apply_patch
-      check = ActiveModel::Type::Boolean.new.cast(params.fetch(:check, true))
+      cast = ActiveModel::Type::Boolean.new
+      check = cast.cast(params.fetch(:check, true))
       root = workspace_root.to_s
       result = PatchApplyService.new(workspace_root).call(
-        params[:patch].to_s, check: check, blocked: ->(rel) { path_blocked_for_operations?(File.join(root, rel)) }
+        params[:patch].to_s, check: check, skip_conflicts: cast.cast(params[:skip_conflicts]) == true,
+                             blocked: ->(rel) { path_blocked_for_operations?(File.join(root, rel)) }
       )
       unless check
-        rels = result[:files].flat_map { |f| [f[:path], f[:from]] }.compact
+        written = result[:files].select { |f| %w[clean merged].include?(f[:outcome]) }
+        rels = written.flat_map { |f| [f[:path], f[:from]] }.compact
         broadcast_files_changed(rels.map { |p| File.join(root, p) })
         CollaborationChannel.files_written(rels)
       end

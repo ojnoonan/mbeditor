@@ -5,8 +5,8 @@
 // the chat replies with. Reuses the schema-modal shell and the import-conflict
 // buttons; refreshing open tabs after an apply is left to the files_changed
 // broadcast the server sends for the write.
-// Folders and files: a selection holds folders, plus single files added from
-// the related-files search.
+// The export is a set of groups of folders and files (open tabs, related files,
+// branch changes, hand-picked), flattened and deduplicated when it is built.
 function aiKnownPaths(nodes, into) {
   nodes.forEach(function (n) {
     into[n.path] = n.type;
@@ -106,7 +106,18 @@ function aiModelNames(nodes, into) {
   return into;
 }
 
-// "Related to...": pick a model from the datalist, get its files as a checklist.
+// What a chip's add did, in words: how many paths were new, and why the rest were not.
+function aiAddNote(out) {
+  if (out.added > 0) {
+    return 'Added ' + out.added + ' file' + (out.added === 1 ? '' : 's') + '.' +
+      (out.covered ? ' ' + out.covered + ' already included' + (out.via.length ? ' via ' + out.via.join(', ') : '') + '.' : '');
+  }
+  return out.covered
+    ? 'Nothing new: all ' + out.covered + ' already included' + (out.via.length ? ' via ' + out.via.join(', ') : ' in this export') + '.'
+    : 'Nothing to add.';
+}
+
+// "Related to model...": pick a model from the datalist, get its files as a checklist.
 // Direct hits start ticked, one-step-out hits unticked; nothing joins the export
 // until "Add selected" hands the ticked paths to onAdd. The fetch fires on its
 // own, debounced, only when the text equals a known model (case-insensitive),
@@ -141,7 +152,7 @@ var AiRelatedPicker = function AiRelatedPicker(_ref) {
         if (cancelled) return;
         var ticks = {};
         body.files.forEach(function (f) { ticks[f.path] = f.direct; });
-        setSt({ busy: false, error: null, result: body, ticks: ticks, added: null });
+        setSt({ busy: false, error: null, result: Object.assign({ model: model }, body), ticks: ticks, added: null });
       }, function (err) {
         if (!cancelled) setSt({ busy: false, error: err.message || 'Request failed', result: null, ticks: {}, added: null });
       });
@@ -151,21 +162,23 @@ var AiRelatedPicker = function AiRelatedPicker(_ref) {
 
   var ticked = st.result ? st.result.files.filter(function (f) { return st.ticks[f.path]; }) : [];
   var add = function () {
-    _ref.onAdd(ticked.map(function (f) { return f.path; }));
+    var notes = {};
+    ticked.forEach(function (f) { notes[f.path] = f.reason; });
+    var out = _ref.onAdd(ticked.map(function (f) { return f.path; }), st.result.model, notes);
     setQ('');
-    setSt({ busy: false, error: null, result: null, ticks: {}, added: ticked.length });
+    setSt({ busy: false, error: null, result: null, ticks: {}, added: out });
   };
 
   return h('div', { className: 'ai-related' },
     h('div', { className: 'ai-dir-row' },
       h('input', {
-        type: 'text', value: q, list: 'ai-related-models', placeholder: 'Related to... (e.g. User)', 'aria-label': 'Related to',
+        type: 'text', value: q, list: 'ai-related-models', placeholder: 'Model, e.g. User', 'aria-label': 'Related to model',
         onChange: function (e) { setQ(e.target.value); }
       }),
       h('datalist', { id: 'ai-related-models' }, models.map(function (m) { return h('option', { key: m, value: m }); }))),
     st.busy && h('div', { className: 'ai-hint' }, 'Finding...'),
     st.error && h('div', { className: 'ai-error' }, st.error),
-    st.added !== null && h('div', { className: 'ai-result' }, 'Added ' + st.added + ' file' + (st.added === 1 ? '' : 's') + ' to the export.'),
+    st.added !== null && h('div', { className: 'ai-result' }, aiAddNote(st.added)),
     st.result && h('div', null,
       h('p', { className: 'ai-hint' }, st.result.files.length ? 'Suggested' : 'Nothing found.'),
       st.result.capped && h('div', { className: 'ai-error' }, 'Many files mention it, so the list of references is cut short.'),
@@ -188,6 +201,40 @@ var AiRelatedPicker = function AiRelatedPicker(_ref) {
       }, 'Add selected (' + ticked.length + ')')));
 };
 
+// related_files?path= answers groups of {path, kind?}, one group (custom) nested a level deeper.
+function aiFlattenRelated(data, into, notes) {
+  Object.keys(data || {}).forEach(function (k) {
+    var v = data[k];
+    if (Array.isArray(v)) {
+      v.forEach(function (f) { if (f && f.path) { into.push(f.path); notes[f.path] = f.kind || k; } });
+    } else if (v && typeof v === 'object') {
+      aiFlattenRelated(v, into, notes);
+    }
+  });
+}
+
+// The fenced diff blocks of a chat reply, one per block; the whole text when it has none.
+function aiSplitReply(text) {
+  var blocks = [];
+  var re = /^```[^\n]*\n([\s\S]*?)^```[ \t]*$/gm;
+  var m;
+  while ((m = re.exec(text))) {
+    if (/^(diff --git |--- )/m.test(m[1])) blocks.push(m[1]);
+  }
+  return blocks.length ? blocks : [text];
+}
+
+function aiFirstLine(s) {
+  return String(s || '').split('\n')[0];
+}
+
+function aiClock() {
+  var d = new Date();
+  return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+}
+
+var AI_GROUP_PEEK = 3;
+
 var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var h = React.createElement;
   var treeData = _ref.treeData || [];
@@ -195,25 +242,43 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var prefs = _ref.editorPrefs || {};
   var setPrefs = _ref.setEditorPrefs;
   var remember = prefs.rememberAiSelection !== false;
+  var base = window.mbeditorBasePath();
+  var PS = window.MbeditorPatchSelect;
 
   var _tab = React.useState('export');
   var tab = _tab[0];
   var setTab = _tab[1];
 
-  // null until the server's saved selection (and the hidden list) has arrived.
-  var _dirs = React.useState(null);
-  var dirs = _dirs[0] || [];
-  var setDirs = _dirs[1];
-  var loaded = _dirs[0] !== null;
+  // Export groups: [{id, label, paths, notes}]; null until the server's saved
+  // selection (and the hidden list) has arrived. The export is their union.
+  var _groups = React.useState(null);
+  var groups = _groups[0] || [];
+  var loaded = _groups[0] !== null;
+  var groupsRef = React.useRef([]);
   var _hidden = React.useState([]);
   var hidden = _hidden[0];
   var setHidden = _hidden[1];
   var _open = React.useState({});
   var open = _open[0];
   var setOpen = _open[1];
+  var _more = React.useState({});
+  var more = _more[0];
+  var setMore = _more[1];
+  var _filter = React.useState('');
+  var filter = _filter[0];
+  var setFilter = _filter[1];
+  var _chip = React.useState({ busy: false, note: null });
+  var chip = _chip[0];
+  var setChip = _chip[1];
+  var _modelPop = React.useState(null);
+  var modelPop = _modelPop[0];
+  var setModelPop = _modelPop[1];
   var _exp = React.useState({ busy: false, error: null, stats: null, pendingCopy: null, notice: null });
   var exp = _exp[0];
   var setExp = _exp[1];
+  var _showPrompt = React.useState(false);
+  var showPrompt = _showPrompt[0];
+  var setShowPrompt = _showPrompt[1];
 
   // The prompt for what Download would produce right now, plus the part count
   // and size the server computed for it. Fetched ahead of the click so
@@ -236,28 +301,62 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var saveTimer = React.useRef(null);
   var pendingText = React.useRef(null);
 
-  var _patch = React.useState('');
-  var patch = _patch[0];
-  var setPatch = _patch[1];
-  var _apply = React.useState({ busy: false, error: null, files: null, checkedPatch: null });
-  var apply = _apply[0];
-  var setApply = _apply[1];
+  // The file name template. Until the one-time migration has run, an old
+  // name/branch/timestamp triple is shown as the template it becomes.
+  var _migrated = React.useState(false);
+  var migrated = _migrated[0];
+  var setMigrated = _migrated[1];
+  var legacyName = function () {
+    return (prefs.aiBundleName || '{project}') + '-' + (prefs.aiBundleBranch || '{branch}') + (prefs.aiBundleTimestamp === false ? '' : '-{timestamp}');
+  };
+  var template = migrated || (prefs.aiBundleName || '').indexOf('{') !== -1 ? (prefs.aiBundleName || '') : legacyName();
+  React.useEffect(function () {
+    if ((prefs.aiBundleName || '').indexOf('{') === -1) {
+      var t = legacyName();
+      setPrefs(function (p) { return Object.assign({}, p, { aiBundleName: t }); });
+    }
+    setMigrated(true);
+  }, []);
+
+  // Apply queue (component state only). qRef mirrors it so a sequence of
+  // applies reads what the previous step wrote.
+  var _queue = React.useState([]);
+  var queue = _queue[0];
+  var setQueue = _queue[1];
+  var qRef = React.useRef([]);
+  var _selId = React.useState(null);
+  var selId = _selId[0];
+  var setSelId = _selId[1];
+  var _draft = React.useState('');
+  var draft = _draft[0];
+  var setDraft = _draft[1];
+  var _result = React.useState({ text: '', error: false, busy: false });
+  var result = _result[0];
+  var setResult = _result[1];
+  var nextId = React.useRef(1);
+  var pastedCount = React.useRef(0);
 
   var knownPaths = React.useMemo(function () { return aiKnownPaths(treeData, {}); }, [treeData]);
+
+  var setGroups = function (next) {
+    groupsRef.current = next;
+    _groups[1](next);
+  };
 
   // A saved path that has since been deleted would 404 the whole export, so
   // saved paths are checked against the tree (when it has loaded).
   React.useEffect(function () {
     var cancelled = false;
-    axios.get(window.mbeditorBasePath() + '/ai_selection').then(function (resp) {
+    axios.get(base + '/ai_selection').then(function (resp) {
       if (cancelled) return;
       var hide = resp.data.hidden || [];
       var saved = remember && Array.isArray(resp.data.dirs) ? resp.data.dirs : null;
       if (saved && treeData.length) saved = saved.filter(function (d) { return knownPaths[d]; });
       setHidden(hide);
-      setDirs(saved || aiRailsDefaults(treeData, hide));
+      setGroups(saved ? [{ id: 'picked', label: 'Picked', paths: saved, notes: {} }]
+        : [{ id: 'rails', label: 'Rails defaults', paths: aiRailsDefaults(treeData, hide), notes: {} }]);
     }, function () {
-      if (!cancelled) setDirs(aiRailsDefaults(treeData, []));
+      if (!cancelled) setGroups([{ id: 'rails', label: 'Rails defaults', paths: aiRailsDefaults(treeData, []), notes: {} }]);
     });
     return function () { cancelled = true; };
   }, []);
@@ -267,7 +366,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     var text = pendingText.current;
     if (text === null) return;
     pendingText.current = null;
-    axios.post(window.mbeditorBasePath() + '/ai_prompt', { text: text }).then(function () {
+    axios.post(base + '/ai_prompt', { text: text }).then(function () {
       setPromptRev(function (n) { return n + 1; });
     }, function () { /* the preview keeps showing the last saved prompt */ });
   };
@@ -278,37 +377,102 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     saveTimer.current = setTimeout(flushPrompt, 500);
   };
   React.useEffect(function () {
-    axios.get(window.mbeditorBasePath() + '/ai_prompt').then(function (resp) {
+    axios.get(base + '/ai_prompt').then(function (resp) {
       if (pendingText.current === null) setPromptText(resp.data.text);
     }, function () { /* the textarea stays disabled */ });
     return flushPrompt;
   }, []);
 
-  var persist = function (next) {
-    if (remember) axios.post(window.mbeditorBasePath() + '/ai_selection', { dirs: next })["catch"](function () { /* the selection just is not remembered */ });
+  // Paths the export names, once each, minus any inside another named folder.
+  var uniquePaths = function (gs) {
+    var seen = {};
+    gs.forEach(function (g) { g.paths.forEach(function (p) { seen[p] = true; }); });
+    return Object.keys(seen);
   };
-  var choose = function (next) {
-    setDirs(next);
-    persist(next);
+  var rootsOf = function (all) {
+    return all.filter(function (p) { return !all.some(function (d) { return d !== p && p.indexOf(d + '/') === 0; }); });
   };
-  var toggleDir = function (path) {
-    choose(dirs.indexOf(path) === -1 ? dirs.concat(path) : dirs.filter(function (p) { return p !== path; }));
-  };
-  var coveredBy = function (path) {
-    return dirs.some(function (d) { return path.indexOf(d + '/') === 0; });
+  var selectedPaths = rootsOf(uniquePaths(groups));
+  var selectedSet = {};
+  selectedPaths.forEach(function (p) { selectedSet[p] = true; });
+
+  var commit = function (next) {
+    setGroups(next);
+    if (remember) axios.post(base + '/ai_selection', { dirs: rootsOf(uniquePaths(next)) })["catch"](function () { /* the selection just is not remembered */ });
   };
 
-  var addPaths = function (paths) {
-    choose(dirs.concat(paths.filter(function (p) { return dirs.indexOf(p) === -1 && !coveredBy(p); })));
+  // Adds paths as one group (merging into a group of the same id). Paths already
+  // in the export are not new; the result says how many were and which folders
+  // covered the rest.
+  var addGroup = function (id, label, paths, notes) {
+    var current = groupsRef.current;
+    var all = uniquePaths(current);
+    var fresh = [];
+    var via = [];
+    var covered = 0;
+    paths.forEach(function (p) {
+      var dir = all.filter(function (d) { return d === p || p.indexOf(d + '/') === 0; })[0];
+      if (!dir) { fresh.push(p); return; }
+      covered++;
+      if (dir !== p && via.indexOf(dir) === -1) via.push(dir);
+    });
+    if (fresh.length) {
+      var existing = current.filter(function (g) { return g.id === id; })[0];
+      var merged = { id: id, label: label, paths: (existing ? existing.paths : []).concat(fresh), notes: Object.assign({}, existing && existing.notes, notes) };
+      commit(existing ? current.map(function (g) { return g.id === id ? merged : g; }) : current.concat(merged));
+    }
+    return { added: fresh.length, covered: covered, via: via };
+  };
+  var addPicked = function (path) { addGroup('picked', 'Picked', [path], {}); };
+  var removePath = function (path) {
+    commit(groupsRef.current.map(function (g) {
+      return Object.assign({}, g, { paths: g.paths.filter(function (p) { return p !== path; }) });
+    }).filter(function (g) { return g.paths.length; }));
+  };
+  var removeGroup = function (id) { commit(groupsRef.current.filter(function (g) { return g.id !== id; })); };
+
+  var openTabPaths = [];
+  EditorStore.getState().panes.forEach(function (p) {
+    p.tabs.forEach(function (t) { if (knownPaths[t.path] === 'file' && openTabPaths.indexOf(t.path) === -1) openTabPaths.push(t.path); });
+  });
+  var gitInfo = EditorStore.getState().gitInfo;
+  // unpushedFiles is the branch's commits since its merge-base with the base
+  // branch; workingTree adds what is not committed yet.
+  var branchPaths = gitInfo && gitInfo.ok !== false
+    ? (gitInfo.unpushedFiles || []).concat(gitInfo.workingTree || []).map(function (f) {
+        // An untracked folder comes back as one "dir/" entry.
+        return { path: f.path.replace(/\/$/, ''), status: f.status || '' };
+      }).filter(function (f, i, all) {
+        return !/D/.test(f.status) && knownPaths[f.path] &&
+          all.findIndex(function (g) { return g.path === f.path; }) === i;
+      }).map(function (f) { return f.path; }) : [];
+
+  var chipAdd = function (id, label, paths, notes) {
+    setChip({ busy: false, note: paths.length ? aiAddNote(addGroup(id, label, paths, notes || {})) : 'No files found for that.' });
+  };
+  var addRelatedToTabs = function () {
+    setChip({ busy: true, note: null });
+    Promise.all(openTabPaths.map(function (p) {
+      return axios.get(base + '/related_files', { params: { path: p } }).then(function (r) { return r.data; }, function () { return {}; });
+    })).then(function (all) {
+      var paths = [];
+      var notes = {};
+      all.forEach(function (data) { aiFlattenRelated(data, paths, notes); });
+      var seen = {};
+      paths = paths.filter(function (p) { if (seen[p] || openTabPaths.indexOf(p) !== -1) return false; seen[p] = true; return true; });
+      chipAdd('rel-tabs', 'Related to open tabs', paths, notes);
+    });
   };
 
-  var selectedPaths = dirs.filter(function (d) { return !coveredBy(d); });
-
-  var nameQuery = (prefs.aiBundleName ? '&name=' + encodeURIComponent(prefs.aiBundleName) : '') +
-    (prefs.aiBundleBranch ? '&branch=' + encodeURIComponent(prefs.aiBundleBranch) : '') +
-    (prefs.aiBundleTimestamp === false ? '&timestamp=0' : '');
-  var pathsQuery = selectedPaths.map(function (p) { return 'paths[]=' + encodeURIComponent(p); }).join('&') + (split ? '&split=1' : '') + nameQuery;
-  var selectionKey = pathsQuery;
+  var bundleBody = { paths: selectedPaths, split: split, name: template };
+  var postBundle = function (extra) {
+    return fetch(base + '/ai_bundle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Mbeditor-Client': '1' },
+      body: JSON.stringify(Object.assign({}, bundleBody, extra))
+    });
+  };
+  var selectionKey = JSON.stringify(bundleBody);
 
   // Debounced; a response for an older selection is dropped.
   React.useEffect(function () {
@@ -316,10 +480,13 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     setPromptInfo(null);
     var cancelled = false;
     var timer = setTimeout(function () {
-      fetch(window.mbeditorBasePath() + '/ai_bundle?prompt=1&' + pathsQuery).then(function (r) {
+      postBundle({ prompt: 1 }).then(function (r) {
         if (r.ok) {
           return r.text().then(function (text) {
-            return { text: text, parts: parseInt(r.headers.get('X-Mbeditor-Bundle-Parts'), 10) || 1, bytes: parseInt(r.headers.get('X-Mbeditor-Bundle-Bytes'), 10) || 0 };
+            return {
+              text: text, parts: parseInt(r.headers.get('X-Mbeditor-Bundle-Parts'), 10) || 1, bytes: parseInt(r.headers.get('X-Mbeditor-Bundle-Bytes'), 10) || 0,
+              files: parseInt(r.headers.get('X-Mbeditor-Bundle-Files'), 10) || 0, filename: r.headers.get('X-Mbeditor-Bundle-Filename') || ''
+            };
           });
         }
         return r.json().catch(function () { return {}; }).then(function (body) {
@@ -339,7 +506,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   };
 
   var fetchBundle = function () {
-    return fetch(window.mbeditorBasePath() + '/ai_bundle?' + pathsQuery).then(function (resp) {
+    return postBundle().then(function (resp) {
       if (!resp.ok) {
         return resp.json().catch(function () { return {}; }).then(function (body) {
           throw new Error((body && body.error) || ('HTTP ' + resp.status));
@@ -429,37 +596,74 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     }
   };
 
-  var loadPatchFile = function (e) {
-    var file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    file.text().then(function (text) {
-      setPatch(text);
-      setApply({ busy: false, error: null, files: null, checkedPatch: null });
-    });
+  // ---- Apply queue ----------------------------------------------------------
+
+  var upd = function (id, fields) {
+    qRef.current = qRef.current.map(function (e) { return e.id === id ? Object.assign({}, e, fields) : e; });
+    setQueue(qRef.current);
+  };
+  var entryOf = function (id) { return qRef.current.filter(function (e) { return e.id === id; })[0]; };
+
+  var postPatch = function (text, extra) {
+    return axios.post(base + '/apply_patch', Object.assign({ patch: text }, extra));
   };
 
-  var postPatch = function (text, check) {
-    return axios.post(window.mbeditorBasePath() + '/apply_patch', { patch: text, check: check });
-  };
-
-  var check = function () {
-    var text = patch;
-    setApply({ busy: true, error: null, files: null, checkedPatch: null });
-    postPatch(text, true).then(function (resp) {
-      var parsed = window.MbeditorPatchSelect.parse(resp.data.patch);
-      setApply({
-        busy: false, error: null, files: resp.data.files, checkedPatch: text,
-        diff: resp.data.patch, parsed: parsed, sel: window.MbeditorPatchSelect.defaultSelection(parsed)
+  // Checks an entry against the workspace as it is now. A check with conflicts
+  // still answers 200 with ok:false; a missing outcome is a clean file (old server).
+  var checkEntry = function (id) {
+    var e = entryOf(id);
+    if (!e) return Promise.resolve();
+    upd(id, { status: 'checking', error: null });
+    return postPatch(e.patch, { check: true }).then(function (resp) {
+      var data = resp.data;
+      var files = (data.files || []).map(function (f) {
+        var o = Object.assign({ outcome: 'clean' }, f);
+        o.skipped = o.outcome === 'already_applied' || o.outcome === 'conflict';
+        return o;
+      });
+      var diff = data.patch || '';
+      var parsed = PS.parse(diff);
+      var byPath = {};
+      files.forEach(function (f) { byPath[f.path] = f; });
+      var sel = PS.defaultSelection(parsed).map(function (s, i) { return byPath[parsed[i].path] && byPath[parsed[i].path].skipped ? s.map(function () { return false; }) : s; });
+      var conflicts = files.filter(function (f) { return f.outcome === 'conflict'; });
+      var already = files.filter(function (f) { return f.outcome === 'already_applied'; }).length;
+      var status = conflicts.length || data.ok === false ? 'conflict' : files.length && already === files.length ? 'already' : 'ready';
+      upd(id, {
+        exportBranches: data.export_branches || [],
+        status: status, files: files, diff: diff, parsed: parsed, sel: sel, byPath: byPath, already: already,
+        merged: files.filter(function (f) { return f.outcome === 'merged'; }).length,
+        conflicts: conflicts.length, error: conflicts.length || data.ok === false ? aiFirstLine((conflicts[0] && conflicts[0].error) || data.error) || 'Does not apply' : null
       });
     }, function (err) {
-      setApply({ busy: false, error: errorMessage(err), files: null, checkedPatch: null });
+      upd(id, { status: 'error', error: errorMessage(err), files: null, parsed: null });
     });
   };
 
-  var dirtyTouched = function () {
+  var enqueue = function (items) {
+    var ids = items.map(function (it) {
+      var id = nextId.current++;
+      var name = it.name || 'Pasted ' + (++pastedCount.current);
+      qRef.current = qRef.current.concat({ id: id, name: name, patch: it.text, status: 'checking' });
+      return id;
+    });
+    setQueue(qRef.current);
+    setSelId(function (cur) { return cur || ids[0]; });
+    ids.forEach(checkEntry);
+  };
+  var addReply = function (text) {
+    if (!text.trim()) return;
+    enqueue(aiSplitReply(text).map(function (t) { return { text: t }; }));
+  };
+  var addFiles = function (files) {
+    Array.prototype.slice.call(files || []).forEach(function (f) {
+      f.text().then(function (text) { if (text.trim()) enqueue([{ name: f.name, text: text }]); });
+    });
+  };
+
+  var dirtyTouched = function (e) {
     var touched = {};
-    window.MbeditorPatchSelect.touchedPaths(apply.parsed, apply.sel, apply.files).forEach(function (p) { touched[p] = true; });
+    PS.touchedPaths(e.parsed, e.sel, e.files).forEach(function (p) { touched[p] = true; });
     var names = [];
     EditorStore.getState().panes.forEach(function (p) {
       p.tabs.forEach(function (t) { if (t.dirty && touched[t.path]) names.push(t.path); });
@@ -467,96 +671,216 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     return names;
   };
 
-  var applyPatch = function () {
-    var dirty = dirtyTouched();
+  var recheckRest = function () {
+    return qRef.current.filter(function (e) { return e.status !== 'applied' && e.status !== 'checking'; }).reduce(function (chain, e) {
+      return chain.then(function () { return checkEntry(e.id); });
+    }, Promise.resolve());
+  };
+
+  // Resolves true when the entry was applied. Closing is left to the caller.
+  var applyEntry = function (id, skipConflicts) {
+    var e = entryOf(id);
+    var dirty = dirtyTouched(e);
     if (dirty.length) {
-      setApply(Object.assign({}, apply, { error: 'Save or close these files first, they have unsaved changes: ' + dirty.join(', ') }));
-      return;
+      setResult({ text: 'Save or close these files first, they have unsaved changes: ' + dirty.join(', '), error: true, busy: false });
+      return Promise.resolve(false);
     }
-    setApply(Object.assign({}, apply, { busy: true, error: null }));
-    postPatch(window.MbeditorPatchSelect.build(apply.parsed, apply.sel), false).then(function () {
-      onClose();
+    var text = PS.build(e.parsed, e.sel) || e.patch;
+    var fileCount = e.sel.filter(function (s) { return s.some(Boolean); }).length;
+    setResult({ text: 'Applying ' + e.name + '...', error: false, busy: true });
+    return postPatch(text, { check: false, skip_conflicts: !!skipConflicts }).then(function () {
+      upd(id, { status: 'applied', appliedAt: aiClock() });
+      setResult({ text: 'Applied ' + e.name + ': ' + fileCount + ' file' + (fileCount === 1 ? '' : 's') + '.', error: false, busy: false });
+      return recheckRest().then(function () { return true; });
     }, function (err) {
-      setApply(Object.assign({}, apply, { busy: false, error: errorMessage(err) }));
+      setResult({ text: e.name + ': ' + errorMessage(err), error: true, busy: false });
+      return false;
     });
   };
-
-  var setSel = function (i, next) {
-    var sel = apply.sel.slice();
-    sel[i] = next;
-    setApply(Object.assign({}, apply, { sel: sel }));
+  var finishApply = function (applied) {
+    if (applied && prefs.aiAutoCloseAfterApply === true) onClose();
+  };
+  var applyOne = function (id, skipConflicts) {
+    applyEntry(id, skipConflicts).then(finishApply);
+  };
+  var applyAll = function () {
+    var ids = qRef.current.filter(function (e) { return e.status === 'ready'; }).map(function (e) { return e.id; });
+    var any = false;
+    ids.reduce(function (chain, id) {
+      return chain.then(function (go) {
+        var e = entryOf(id);
+        if (!go || !e || e.status !== 'ready') return go;
+        return applyEntry(id).then(function (ok) { any = any || ok; return ok; });
+      });
+    }, Promise.resolve(true)).then(function () { finishApply(any); });
   };
 
-  var renderDir = function (node, covered) {
-    var folders = (node.children || []).filter(function (c) { return c.type === 'folder' && hidden.indexOf(c.path) === -1; });
-    var isOpen = open[node.path];
+  var setSel = function (id, i, next) {
+    var e = entryOf(id);
+    var sel = e.sel.slice();
+    sel[i] = next;
+    upd(id, { sel: sel });
+  };
+
+  // ---- Export pane ----------------------------------------------------------
+
+  // Per path: how many files sit under it and how many of those the export takes.
+  var treeInfo = React.useMemo(function () {
+    var info = {};
+    var skip = function (n) { return hidden.indexOf(n.path) !== -1 || n.name === '.git'; };
+    var walk = function (node, covered) {
+      var on = covered || !!selectedSet[node.path];
+      if (node.type === 'file') {
+        info[node.path] = { n: 1, k: on ? 1 : 0, checked: on, covered: covered };
+        return info[node.path];
+      }
+      var total = { n: 0, k: 0 };
+      (node.children || []).filter(function (c) { return !skip(c); }).forEach(function (c) {
+        var r = walk(c, on);
+        total.n += r.n;
+        total.k += r.k;
+      });
+      info[node.path] = { n: total.n, k: total.k, checked: on, covered: covered };
+      return total;
+    };
+    var all = { n: 0, k: 0 };
+    treeData.filter(function (n) { return !skip(n); }).forEach(function (n) {
+      var r = walk(n, false);
+      all.n += r.n;
+      all.k += r.k;
+    });
+    info.total = all;
+    return info;
+  }, [treeData, hidden, selectionKey]);
+
+  var rowInfo = function (node) {
+    var i = treeInfo[node.path] || { n: 0, k: 0, checked: false, covered: false };
+    return Object.assign({}, i, { text: node.type === 'folder' && i.n ? (i.k === i.n ? 'all ' + i.n : i.k + ' of ' + i.n) : '' });
+  };
+
+  var needle = filter.trim().toLowerCase();
+  var narrow = function (node) {
+    if (!needle) return node;
+    if (node.type === 'file') return node.path.toLowerCase().indexOf(needle) !== -1 ? node : null;
+    if (node.name.toLowerCase().indexOf(needle) !== -1) return node;
+    var kids = (node.children || []).map(narrow).filter(Boolean);
+    return kids.length ? Object.assign({}, node, { children: kids }) : null;
+  };
+
+  var renderNode = function (node) {
+    var kids = (node.children || []).filter(function (c) { return hidden.indexOf(c.path) === -1 && c.name !== '.git'; });
+    var isFolder = node.type === 'folder';
+    var isOpen = !!needle || open[node.path];
+    var r = rowInfo(node);
+    var partial = isFolder && !r.checked && r.k > 0;
     return h('li', { key: node.path },
       h('div', { className: 'ai-dir-row' },
         h('button', {
-          type: 'button', className: 'ai-dir-toggle', disabled: folders.length === 0,
+          type: 'button', className: 'ai-dir-toggle', disabled: !isFolder || kids.length === 0,
           'aria-label': (isOpen ? 'Collapse ' : 'Expand ') + node.name,
-          onClick: function () { var o = Object.assign({}, open); o[node.path] = !isOpen; setOpen(o); }
-        }, h('i', { className: 'fas fa-chevron-' + (isOpen ? 'down' : 'right'), style: { opacity: folders.length ? 1 : 0 } })),
-        h('label', null,
+          onClick: function () { var o = Object.assign({}, open); o[node.path] = !open[node.path]; setOpen(o); }
+        }, h('i', { className: 'fas fa-chevron-' + (isOpen ? 'down' : 'right'), style: { opacity: isFolder && kids.length ? 1 : 0 } })),
+        h('label', { className: 'ai-tree-label', title: node.path },
           h('input', {
-            type: 'checkbox', checked: covered || dirs.indexOf(node.path) !== -1, disabled: covered,
-            onChange: function () { toggleDir(node.path); }
+            type: 'checkbox', checked: !!r.checked, disabled: r.covered,
+            ref: function (el) { if (el) el.indeterminate = partial; },
+            onChange: function () { if (r.checked) removePath(node.path); else addPicked(node.path); }
           }),
-          ' ' + node.name)),
-      isOpen && folders.length > 0 && h('ul', { className: 'ai-dir-list' },
-        folders.map(function (c) { return renderDir(c, covered || dirs.indexOf(node.path) !== -1); })));
+          ' ' + node.name),
+        r.text && h('span', { className: 'ai-count' }, r.text)),
+      isOpen && isFolder && kids.length > 0 && h('ul', { className: 'ai-dir-list' }, kids.map(renderNode)));
   };
 
-  var rootRows = treeData.filter(function (n) { return n.type === 'file' && hidden.indexOf(n.path) === -1; });
+  var treeRoots = treeData.filter(function (n) { return n.name !== '.git' && hidden.indexOf(n.path) === -1; }).map(narrow).filter(Boolean);
+  var treeFolders = treeRoots.filter(function (n) { return n.type === 'folder'; });
+  var treeFiles = treeRoots.filter(function (n) { return n.type === 'file'; });
+
   var splits = !!promptInfo && promptInfo.parts > 1;
+  var fileCount = promptInfo && promptInfo.files ? promptInfo.files : treeInfo.total.k;
   var summary = !loaded ? 'Loading...'
     : selectedPaths.length === 0 ? 'Nothing selected'
     : !promptInfo ? 'Checking size...'
     : promptInfo.error ? promptInfo.error
-    : split && splits ? 'Too big for one file: splits into ' + promptInfo.parts + ' parts, downloaded as one .zip (' + aiHumanSize(promptInfo.bytes) + ')'
-    : 'One file, ' + aiHumanSize(promptInfo.bytes);
+    : fileCount + ' file' + (fileCount === 1 ? '' : 's') + ' · ' + aiHumanSize(promptInfo.bytes) + ' · ~' + Math.round(promptInfo.bytes / 4000) + 'k tokens' +
+      (split && splits ? ' · splits into ' + promptInfo.parts + ' parts (.zip)' : '');
 
-  var exportPane = h('div', { className: 'ai-pane' },
-    h('p', { className: 'ai-hint' }, 'Pick what the assistant should see. Upload the file to the chat, then paste the prompt with it.'),
-    h('details', { className: 'ai-prompt' },
-      h('summary', null, 'Prompt to paste'),
-      h('textarea', {
-        className: 'ai-prompt-text', rows: 8, spellCheck: false, disabled: promptText === null,
-        value: promptText === null ? '' : promptText, onChange: function (e) { editPrompt(e.target.value); }
-      })),
-    h('label', { className: 'ai-hint' }, 'File name ',
-      h('input', {
-        type: 'text', value: prefs.aiBundleName || '', placeholder: 'project folder name',
-        title: 'First part of the export file name. Blank uses the project folder name',
-        onChange: function (e) { var v = e.target.value; setPrefs(function (p) { return Object.assign({}, p, { aiBundleName: v }); }); }
-      })),
-    h(AiRelatedPicker, { onAdd: addPaths, treeData: treeData }),
-    h('button', {
-      type: 'button', className: 'import-conflict-btn', disabled: !loaded, style: { alignSelf: 'flex-start' },
-      title: 'Tick app, config, db, lib, test, spec and the root Gemfile, Rakefile, README and similar files',
-      onClick: function () { choose(aiRailsDefaults(treeData, hidden)); }
-    }, 'Rails defaults'),
-    h('ul', { className: 'ai-dir-list' },
-      treeData.filter(function (n) { return n.type === 'folder' && n.name !== '.git' && hidden.indexOf(n.path) === -1; }).map(function (n) { return renderDir(n, false); }),
-      rootRows.map(function (f) {
-        return h('li', { key: 'root:' + f.path },
-          h('div', { className: 'ai-dir-row' },
-            h('span', { className: 'ai-dir-toggle' }),
-            h('label', null,
-              h('input', { type: 'checkbox', checked: dirs.indexOf(f.path) !== -1, onChange: function () { toggleDir(f.path); } }),
-              ' ' + f.name)));
+  var chipButton = function (id, label, onClick, disabled, extra) {
+    var on = groups.some(function (g) { return g.id === id; });
+    return h('button', Object.assign({
+      type: 'button', className: 'ai-chip' + (on ? ' ai-chip-on' : ''), disabled: !loaded || chip.busy || !!disabled, onClick: onClick
+    }, extra), label);
+  };
+
+  var renderGroup = function (g) {
+    var shown = more[g.id] ? g.paths : g.paths.slice(0, AI_GROUP_PEEK);
+    return h('section', { key: g.id, className: 'ai-group' },
+      h('div', { className: 'ai-group-head' },
+        h('span', { className: 'ai-group-title' }, g.label + ' · ' + g.paths.length),
+        h('button', { type: 'button', className: 'ai-x', 'aria-label': 'Remove group ' + g.label, onClick: function () { removeGroup(g.id); } }, '×')),
+      shown.map(function (p) {
+        var isDir = knownPaths[p] === 'folder';
+        var n = isDir && treeInfo[p] ? treeInfo[p].n : null;
+        return h('div', { key: p, className: 'ai-path-row' },
+          h('span', { className: 'ai-path', title: p }, p + (isDir ? '/' : ''),
+            (g.notes && g.notes[p]) && h('span', { className: 'ai-note' }, ' ' + g.notes[p]),
+            n !== null && h('span', { className: 'ai-note' }, ' ' + n + ' file' + (n === 1 ? '' : 's'))),
+          h('button', { type: 'button', className: 'ai-x', 'aria-label': 'Remove ' + p, onClick: function () { removePath(p); } }, '×'));
       }),
-      dirs.filter(function (p) { return knownPaths[p] === 'file' && p.indexOf('/') !== -1 && !coveredBy(p); }).map(function (p) {
-        return h('li', { key: 'file:' + p },
-          h('div', { className: 'ai-dir-row' },
-            h('span', { className: 'ai-dir-toggle' }),
-            h('label', null,
-              h('input', { type: 'checkbox', checked: true, onChange: function () { toggleDir(p); } }),
-              ' ' + p)));
-      })),
-    h('label', { className: 'ai-hint' },
-      h('input', { type: 'checkbox', checked: split, onChange: function () { setSplit(!split); } }),
-      ' Split into up to 3 files (.zip)'),
+      g.paths.length > AI_GROUP_PEEK && h('button', {
+        type: 'button', className: 'ai-more', onClick: function () { var m = Object.assign({}, more); m[g.id] = !more[g.id]; setMore(m); }
+      }, more[g.id] ? 'Show less' : '+ ' + (g.paths.length - AI_GROUP_PEEK) + ' more'));
+  };
+
+  var exportPane = h('div', { className: 'ai-pane ai-export' },
+    h('div', { className: 'ai-chips' },
+      h('span', { className: 'ai-hint' }, 'Add'),
+      chipButton('tabs', 'Open tabs (' + openTabPaths.length + ')', function () { chipAdd('tabs', 'Open tabs', openTabPaths); }, openTabPaths.length === 0),
+      chipButton('rel-tabs', '+ related to open tabs', addRelatedToTabs, openTabPaths.length === 0),
+      chipButton('model', 'Related to model…', function (e) {
+        var el = e.currentTarget;
+        if (modelPop) { setModelPop(null); return; }
+        var r = el.getBoundingClientRect();
+        setModelPop({ el: el, top: r.bottom + 4, left: r.left });
+      }, false, { className: 'ai-chip' + (groups.some(function (g) { return g.id.indexOf('model:') === 0; }) ? ' ai-chip-on' : '') }),
+      branchPaths.length > 0 && chipButton('branch', 'Changed on branch (' + branchPaths.length + ')', function () { chipAdd('branch', 'Changed on branch', branchPaths); }),
+      chipButton('rails', 'Rails defaults', function () { chipAdd('rails', 'Rails defaults', aiRailsDefaults(treeData, hidden)); },
+        false, { title: 'app, config, db, lib, test, spec and the root Gemfile, Rakefile, README and similar files' }),
+      h('span', { className: 'ai-spacer' }),
+      h('button', { type: 'button', className: 'ai-link', disabled: !loaded || groups.length === 0, onClick: function () { commit([]); setChip({ busy: false, note: null }); } }, 'Clear all')),
+    (chip.busy || chip.note) && h('div', { className: 'ai-hint ai-chip-note', role: 'status' }, chip.busy ? 'Finding related files...' : chip.note),
+    modelPop && h(window.Popover, {
+      className: 'ai-model-pop', source: modelPop.el, style: { top: modelPop.top, left: modelPop.left }, onDismiss: function () { setModelPop(null); }
+    }, h(AiRelatedPicker, {
+      treeData: treeData,
+      onAdd: function (paths, model, notes) { return addGroup('model:' + model, 'Related to ' + model, paths, notes); }
+    })),
+    h('div', { className: 'ai-columns' },
+      h('div', { className: 'ai-col ai-tree-col' },
+        h('label', { className: 'ai-field' }, 'Filter tree',
+          h('input', { type: 'text', value: filter, onChange: function (e) { setFilter(e.target.value); } })),
+        h('ul', { className: 'ai-dir-list ai-tree' }, treeFolders.map(renderNode), treeFiles.map(renderNode)),
+        h('div', { className: 'ai-hint ai-tree-foot' }, 'Ticking a folder adds the folder. Ticking a file adds just that file.')),
+      h('div', { className: 'ai-col' },
+        h('div', { className: 'ai-in-head' },
+          h('span', { className: 'ai-in-title' }, 'In this export'),
+          h('span', { className: 'ai-hint' }, summary)),
+        h('div', { className: 'ai-groups' },
+          groups.map(renderGroup),
+          loaded && groups.length === 0 && h('div', { className: 'ai-hint' }, 'Nothing selected. Add a group above or tick files in the tree.'),
+          h('div', { className: 'ai-hint' }, 'Always included: root .md files and docs/')),
+        h('div', { className: 'ai-name' },
+          h('label', { className: 'ai-field' }, 'File name',
+            h('input', {
+              type: 'text', value: template, spellCheck: false,
+              onChange: function (e) { var v = e.target.value; setPrefs(function (p) { return Object.assign({}, p, { aiBundleName: v }); }); }
+            })),
+          h('div', { className: 'ai-hint' },
+            promptInfo && promptInfo.filename ? ['→ ', h('code', { key: 'n' }, promptInfo.filename), ' · '] : null,
+            'placeholders ', h('code', null, '{project} {branch} {date} {time} {timestamp}'))))),
+    showPrompt && h('textarea', {
+      className: 'ai-prompt-text', rows: 6, spellCheck: false, disabled: promptText === null, 'aria-label': 'Prompt to paste',
+      value: promptText === null ? '' : promptText, onChange: function (e) { editPrompt(e.target.value); }
+    }),
     exp.error && h('div', { className: 'ai-error' }, exp.error),
     exp.pendingCopy && h('div', { className: 'ai-error' },
       'About ' + Math.round(exp.pendingCopy.stats.bytes / 4).toLocaleString() + ' tokens. Pasted text goes entirely into the chat context and no sandbox sees it. Prefer Download .md. ',
@@ -567,39 +891,88 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     exp.stats && h('div', { className: 'ai-result' },
       exp.stats.filename + ': ' + exp.stats.files + ' files, ' + aiHumanSize(exp.stats.bytes) +
       ', about ' + Math.round(exp.stats.bytes / 4).toLocaleString() + ' tokens'),
-    exp.notice && h('div', { className: 'ai-result' }, exp.notice),
-    h('div', { className: 'ai-hint' }, summary)
+    exp.notice && h('div', { className: 'ai-result' }, exp.notice)
   );
 
-  var previewing = !!apply.diff && apply.checkedPatch === patch;
+  // ---- Apply pane -----------------------------------------------------------
 
-  var applyPane = h('div', { className: 'ai-pane' },
-    !previewing && h('p', { className: 'ai-hint' }, 'Paste the assistant\'s reply. Surrounding text and the code fence are ignored.'),
-    !previewing && h('label', { className: 'ai-file' }, 'Load .patch file: ',
-      h('input', { type: 'file', accept: '.patch,.diff,.txt', onChange: loadPatchFile })),
-    !previewing && h('textarea', {
-      className: 'ai-patch', value: patch, spellCheck: false, placeholder: 'diff --git a/... b/...',
-      onChange: function (e) { setPatch(e.target.value); }
-    }),
-    apply.error && h('pre', { className: 'ai-error' }, apply.error),
-    previewing && h('div', { className: 'ai-result' }, 'Check passed. Will change:',
-      h('button', { type: 'button', className: 'ai-edit-diff', onClick: function () {
-        setApply({ busy: false, error: null, files: null, checkedPatch: null });
-      } }, 'Edit diff')),
-    previewing && h('div', { className: 'ai-diff' + (_ref.wrap ? ' ai-diff-wrap' : ''), tabIndex: 0, 'aria-label': 'Diff preview' },
-      apply.parsed.map(function (f, i) {
-        var s = apply.sel[i];
+  var selected = queue.filter(function (e) { return e.id === selId; })[0] || null;
+  var previewing = !!selected && !!selected.parsed;
+  var counts = previewing ? PS.count(selected.parsed, selected.sel) : null;
+  var readyCount = queue.filter(function (e) { return e.status === 'ready'; }).length;
+
+  var statusText = function (e) {
+    return e.status === 'checking' ? 'checking...' : e.status === 'ready' ? 'ready' : e.status === 'applied' ? '✓ applied ' + e.appliedAt
+      : e.status === 'already' ? 'already applied' : e.status === 'conflict' ? '✕ ' + (e.conflicts || 1) + ' conflict' + (e.conflicts === 1 ? '' : 's') : '✕ error';
+  };
+  var sumLine = function (e) {
+    if (!e.files) return '';
+    var added = 0;
+    var removed = 0;
+    e.files.forEach(function (f) { added += f.added || 0; removed += f.removed || 0; });
+    var bits = [e.files.length + ' file' + (e.files.length === 1 ? '' : 's') + ' · +' + added + ' −' + removed];
+    if (e.already) bits.push(e.already + ' file' + (e.already === 1 ? '' : 's') + ' already applied, skipped');
+    if (e.merged) bits.push(e.merged + ' merged');
+    return bits.join(' · ');
+  };
+  var copyError = function (e) {
+    var lines = (e.files || []).filter(function (f) { return f.outcome === 'conflict'; }).map(function (f) { return f.path + ': ' + (f.error || 'does not apply'); });
+    var text = 'This diff does not apply cleanly:\n' + (lines.length ? lines.join('\n') : e.error) + '\nPlease send a corrected diff against the current files.';
+    navigator.clipboard.writeText(text).then(function () { setResult({ text: 'Error copied for the chat.', error: false, busy: false }); },
+      function (err) { setResult({ text: 'Could not copy: ' + (err && err.message || 'clipboard unavailable'), error: true, busy: false }); });
+  };
+
+  var curBranch = ((EditorStore.getState().gitInfo || {}).branch) || '';
+  var renderCard = function (e) {
+    return h('div', {
+      key: e.id, className: 'ai-card' + (e.id === selId ? ' ai-card-on' : '') + ' ai-card-' + e.status,
+      role: 'button', tabIndex: 0, onClick: function () { setSelId(e.id); },
+      onKeyDown: function (ev) { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); setSelId(e.id); } }
+    },
+      h('div', { className: 'ai-card-head' },
+        h('span', { className: 'ai-card-name' }, e.name),
+        h('span', { className: 'ai-card-status' }, statusText(e)),
+        e.status !== 'applied' && h('button', {
+          type: 'button', className: 'ai-x', 'aria-label': 'Remove ' + e.name,
+          onClick: function (ev) {
+            ev.stopPropagation();
+            qRef.current = qRef.current.filter(function (q) { return q.id !== e.id; });
+            setQueue(qRef.current);
+            if (selId === e.id) setSelId(qRef.current[0] ? qRef.current[0].id : null);
+          }
+        }, '×')),
+      e.error && h('div', { className: 'ai-card-sub ai-card-err' }, e.error),
+      sumLine(e) && h('div', { className: 'ai-card-sub' }, sumLine(e)),
+      e.exportBranches && e.exportBranches.length > 0 && h('div', { className: 'ai-card-sub ai-card-err' },
+        'Exported on ' + e.exportBranches.join(', ') + (curBranch ? ' — you\'re on ' + curBranch : '')),
+      e.status === 'conflict' && h('div', { className: 'ai-card-links' },
+        h('button', { type: 'button', className: 'ai-link', onClick: function (ev) { ev.stopPropagation(); copyError(e); } }, 'Copy error for the chat'),
+        h('button', {
+          type: 'button', className: 'ai-link', disabled: result.busy || !e.parsed || !e.parsed.length,
+          onClick: function (ev) { ev.stopPropagation(); applyOne(e.id, true); }
+        }, 'Apply the rest')));
+  };
+
+  var renderPreview = function (e) {
+    var seen = {};
+    return h('div', { className: 'ai-diff' + (_ref.wrap ? ' ai-diff-wrap' : ''), tabIndex: 0, 'aria-label': 'Diff preview' },
+      e.parsed.map(function (f, i) {
+        seen[f.path] = true;
+        var s = e.sel[i];
+        var file = e.byPath[f.path];
+        var skipped = !!(file && file.skipped);
         var all = s.every(Boolean);
         var some = s.some(Boolean);
-        return h('div', { key: i },
+        return h('div', { key: i, className: skipped ? 'ai-diff-skipped' : '' },
           h('label', { className: 'ai-file-row' },
             h('input', {
-              type: 'checkbox', checked: all,
+              type: 'checkbox', checked: all, disabled: skipped,
               ref: function (el) { if (el) el.indeterminate = some && !all; },
-              onChange: function () { setSel(i, s.map(function () { return !all; })); }
+              onChange: function () { setSel(e.id, i, s.map(function () { return !all; })); }
             }),
             h('span', { className: 'ai-status ai-status-' + f.status }, f.status),
-            (f.from ? f.from + ' -> ' : '') + f.path),
+            (f.from ? f.from + ' -> ' : '') + f.path,
+            skipped && h('span', { className: 'ai-note' }, file.outcome === 'conflict' ? ' conflict, not applied' : ' already in the file, skipped')),
           h('div', { className: some ? '' : 'ai-diff-off' },
             f.header.replace(/\n$/, '').split('\n').map(function (l, k) {
               return h('div', { key: k, className: 'ai-diff-line ai-diff-' + aiHeaderClass(l) }, l);
@@ -608,19 +981,68 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
             return h(AiDiffHunk, {
               key: j, text: text, path: f.path, on: f.atomic ? s[0] : s[j],
               checkbox: f.atomic ? null : h('input', {
-                type: 'checkbox', checked: !!s[j], 'aria-label': 'Include hunk',
-                onChange: function () { var next = s.slice(); next[j] = !s[j]; setSel(i, next); }
+                type: 'checkbox', checked: !!s[j], disabled: skipped, 'aria-label': 'Include hunk',
+                onChange: function () { var next = s.slice(); next[j] = !s[j]; setSel(e.id, i, next); }
               })
             });
           }));
-      }))
-  );
+      }),
+      e.files.filter(function (f) { return f.skipped && !seen[f.path]; }).map(function (f) {
+        return h('div', { key: 'skip:' + f.path, className: 'ai-file-row ai-diff-skipped' },
+          h('span', { className: 'ai-status' }, f.status), f.path,
+          h('span', { className: 'ai-note' }, f.outcome === 'conflict' ? ' conflict' + (f.error ? ': ' + aiFirstLine(f.error) : '') : ' already in the file, skipped'));
+      }));
+  };
 
-  var counts = previewing ? window.MbeditorPatchSelect.count(apply.parsed, apply.sel) : null;
-  var canApply = previewing && counts.selected > 0 && !apply.busy;
+  var applyPane = h('div', { className: 'ai-pane ai-apply' },
+    h('div', { className: 'ai-queue' },
+      h('div', { className: 'ai-group-title' }, 'Queue · applied top to bottom'),
+      queue.map(renderCard),
+      h('div', {
+        className: 'ai-drop',
+        onDragOver: function (e) { e.preventDefault(); },
+        onDrop: function (e) { e.preventDefault(); addFiles(e.dataTransfer.files); }
+      },
+        h('textarea', {
+          value: draft, spellCheck: false, rows: 3, 'aria-label': 'Paste a reply',
+          placeholder: 'Paste a reply, or drop .patch files. A reply with several diff blocks becomes several entries.',
+          onChange: function (e) { setDraft(e.target.value); },
+          onPaste: function (e) {
+            var text = e.clipboardData && e.clipboardData.getData('text');
+            if (!text) return;
+            e.preventDefault();
+            addReply(text);
+          }
+        }),
+        h('div', { className: 'ai-drop-actions' },
+          h('button', { type: 'button', className: 'import-conflict-btn', disabled: !draft.trim(), onClick: function () { addReply(draft); setDraft(''); } }, 'Add to queue'),
+          h('label', { className: 'import-conflict-btn ai-file-btn' }, 'Choose files',
+            h('input', {
+              type: 'file', multiple: true, accept: '.patch,.diff,.txt',
+              onChange: function (e) { addFiles(e.target.files); e.target.value = ''; }
+            }))))),
+    h('div', { className: 'ai-col' },
+      selected
+        ? [
+          h('div', { key: 'head', className: 'ai-in-head' },
+            h('span', { className: 'ai-in-title' }, selected.name),
+            h('span', { className: 'ai-hint' }, selected.files ? selected.files.length + ' file' + (selected.files.length === 1 ? '' : 's') : statusText(selected)),
+            h('span', { className: 'ai-spacer' }),
+            h('label', { className: 'ai-wrap-toggle' },
+              h('input', { type: 'checkbox', checked: !!_ref.wrap, onChange: function (e) { _ref.onWrapChange(e.target.checked); } }),
+              'Wrap lines')),
+          previewing ? renderPreview(selected) : h('div', { key: 'none', className: selected.status === 'error' ? 'ai-error' : 'ai-hint' }, selected.error || 'Checking...')
+        ]
+        : h('div', { className: 'ai-hint' }, 'Nothing queued yet.')));
+
   var exportDisabled = exp.busy || selectedPaths.length === 0;
   var footer = tab === 'export'
     ? [
+        h('button', { key: 'edit', type: 'button', className: 'import-conflict-btn', 'aria-expanded': showPrompt, onClick: function () { setShowPrompt(!showPrompt); } }, 'Edit prompt'),
+        h('label', { key: 'split', className: 'ai-wrap-toggle' },
+          h('input', { type: 'checkbox', checked: split, onChange: function () { setSplit(!split); } }),
+          'Split into up to 3 files (.zip)'),
+        h('span', { key: 'sp', className: 'ai-spacer' }),
         h('button', {
           key: 'copy', type: 'button', className: 'import-conflict-btn', disabled: exportDisabled || splits,
           title: splits ? 'Split bundles download as a zip' : undefined, onClick: copyBundle
@@ -630,14 +1052,15 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
         }, exp.busy ? 'Building...' : 'Download ' + (splits ? '.zip' : '.md'))
       ]
     : [
+        h('span', { key: 'res', className: result.error ? 'ai-error ai-footer-msg' : 'ai-result ai-footer-msg', role: 'status' }, result.text),
         h('button', {
-          key: 'check', type: 'button', className: 'import-conflict-btn',
-          disabled: apply.busy || !patch.trim(), onClick: check
-        }, 'Check'),
+          key: 'one', type: 'button', className: 'import-conflict-btn',
+          disabled: result.busy || !selected || selected.status !== 'ready' || !counts || counts.selected === 0,
+          onClick: function () { applyOne(selected.id); }
+        }, 'Apply this one'),
         h('button', {
-          key: 'apply', type: 'button', className: 'import-conflict-btn import-conflict-btn-primary',
-          disabled: !canApply, onClick: applyPatch
-        }, counts ? 'Apply ' + counts.selected + ' of ' + counts.total + ' changes' : 'Apply')
+          key: 'all', type: 'button', className: 'import-conflict-btn import-conflict-btn-primary', disabled: result.busy || readyCount === 0, onClick: applyAll
+        }, 'Apply all ready (' + readyCount + ')')
       ];
 
   var tabButton = function (id, label) {
@@ -649,14 +1072,17 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
 
   return h(window.ModalDialog, { className: 'schema-modal ai-modal', label: 'AI export and apply', onDismiss: onClose },
     h('div', { className: 'schema-modal-header' },
-      h('div', { className: 'ai-tabs', role: 'tablist' }, tabButton('export', 'Export'), tabButton('apply', 'Apply diff'))),
+      h('div', { className: 'ai-tabs', role: 'tablist' }, tabButton('export', 'Export'), tabButton('apply', 'Apply diffs')),
+      h('span', { className: 'ai-spacer' }),
+      tab === 'apply' && h('label', { className: 'ai-wrap-toggle' },
+        h('input', {
+          type: 'checkbox', checked: prefs.aiAutoCloseAfterApply === true,
+          onChange: function (e) { var on = e.target.checked; setPrefs(function (p) { return Object.assign({}, p, { aiAutoCloseAfterApply: on }); }); }
+        }),
+        'Close after apply'),
+      h('button', { type: 'button', className: 'ai-x ai-close', 'aria-label': 'Close', onClick: onClose }, '×')),
     h('div', { className: 'schema-modal-body' }, tab === 'export' ? exportPane : applyPane),
-    h('div', { className: 'import-conflict-actions' },
-      previewing && tab === 'apply' && h('label', { className: 'ai-wrap-toggle' },
-        h('input', { type: 'checkbox', checked: !!_ref.wrap, onChange: function (e) { _ref.onWrapChange(e.target.checked); } }),
-        'Wrap lines'),
-      h('button', { type: 'button', className: 'import-conflict-btn', onClick: onClose }, 'Close'),
-      footer)
+    h('div', { className: 'import-conflict-actions ai-footer' }, footer)
   );
 };
 

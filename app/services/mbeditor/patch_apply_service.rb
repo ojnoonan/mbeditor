@@ -10,6 +10,8 @@ module Mbeditor
     MAX_PATCH_BYTES = 5 * 1024 * 1024
     TIMEOUT = 30
     OUTPUT_CAP = 1024 * 1024
+    GIT_APPLY = %w[git -c core.quotepath=off apply --whitespace=nowarn].freeze
+    NO_BASE = "The editor does not know the base this patch was made from, so it cannot merge it. Export a fresh bundle."
 
     # Message is shown to the user verbatim; for a failed apply it is git's
     # stderr, which names the failing hunk.
@@ -19,31 +21,71 @@ module Mbeditor
       @root = workspace_root.to_s
     end
 
-    # Returns { ok:, files: [{path, added, removed, status}], output:, patch: }
-    # where patch is the normalised text that was checked or applied.
+    # Returns { ok:, files: [{path, added, removed, status, outcome, error?}],
+    # output:, patch: } where patch is the normalised text that was checked or
+    # applied. outcome is "clean", "already_applied", "merged" or "conflict".
+    #
+    # A patch that applies as a whole is all "clean". Otherwise each file is
+    # judged alone, and a modified file whose `index` line names a base kept by
+    # AiBlobStore is 3-way merged into what is on disk now. A real apply with a
+    # conflict writes nothing unless +skip_conflicts+; conflicts are then left
+    # alone and the rest is written.
     #
     # +blocked+ is an optional predicate over a workspace-relative path; a patch
     # touching a path it accepts is refused before anything is written.
-    def call(raw_patch, check: true, blocked: nil)
+    def call(raw_patch, check: true, blocked: nil, skip_conflicts: false)
       patch = normalize(raw_patch)
       reject_symlinks!(patch)
       prefix = git_prefix
 
       # A workspace below the repository root: git reads `diff --git` paths as
       # repo-root-relative, the AI wrote them workspace-relative.
-      base = %w[git -c core.quotepath=off apply --whitespace=nowarn]
+      base = GIT_APPLY.dup
       base << "--directory=#{prefix}" unless prefix.empty?
 
       args, check_error = pick_args(base, patch)
       files = list_files(patch, args, prefix)
       reject_blocked!(files, blocked)
-      raise check_error if check_error
 
-      result = check ? nil : run!(args, patch)
-      { ok: true, files: files, output: result ? result[:stderr].strip : "", patch: patch }
+      if check_error.nil?
+        files.each { |f| f[:outcome] = "clean" }
+        result = check ? nil : run!(args, patch)
+        remember(files, diff_sections(patch)) unless check
+        return { ok: true, files: files, output: result ? result[:stderr].strip : "", patch: patch, export_branches: export_branches(patch) }
+      end
+
+      sections = diff_sections(patch)
+      raise check_error unless sections.length == files.length && sections.all? { |sec| sec.start_with?("diff --git ") }
+
+      merged = {}
+      files.zip(sections) { |f, sec| judge(f, sec, base, merged) }
+      conflicts = files.select { |f| f[:outcome] == "conflict" }
+      unless check
+        if conflicts.any? && !skip_conflicts
+          raise Error, "#{conflicts.length} file(s) did not apply, nothing was written:\n#{conflicts.map { |f| f[:error] }.join("\n")}"
+        end
+        write(files, sections, merged, base, blocked)
+        remember(files, sections)
+      end
+      { ok: conflicts.empty?, files: files, output: "", patch: patch, export_branches: export_branches(patch) }
     end
 
     private
+
+    def diff_sections(patch)
+      patch.split(/^(?=diff --git )/)
+    end
+
+    # Branches the patch's bases were exported on, but only when none of them
+    # was exported on the branch checked out now. A hint, never a gate.
+    def export_branches(patch)
+      bases = patch.scan(/^index (\h{7,40})\.\.\h{7,40}/).flatten.reject { |i| i.match?(/\A0+\z/) }
+      seen = AiBlobStore.new(@root).branches_for(bases)
+      current = GitService.current_branch(@root)
+      seen.include?(current) ? [] : seen
+    rescue StandardError
+      []
+    end
 
     # Chat replies arrive as fenced blocks with prose around them. A bare ```
     # can never be a hunk line (those start with space, + or -).
@@ -91,8 +133,8 @@ module Mbeditor
       [variants.first, error]
     end
 
-    def passes?(cmd, patch)
-      run!(cmd, patch)
+    def passes?(cmd, patch, chdir = @root)
+      run!(cmd, patch, chdir: chdir)
       true
     rescue Error
       false
@@ -165,8 +207,122 @@ module Mbeditor
       prefix.empty? ? path : path.delete_prefix(prefix)
     end
 
-    def run(cmd, stdin = nil)
-      ProcessRunner.call(cmd, timeout: TIMEOUT, stdin_data: stdin, chdir: @root, max_bytes: OUTPUT_CAP)
+    # Sets file[:outcome] (and :error); a merge result is kept in +merged+.
+    def judge(file, section, base, merged)
+      _, err = pick_args(base, section)
+      return file[:outcome] = "clean" unless err
+      return file[:outcome] = "already_applied" if section_args(base, section, "-R", "--check")
+
+      outcome, note = merge_with_base(file, section, merged) if file[:status] == :modified
+      file[:outcome] = outcome || "conflict"
+      file[:error] = outcome ? note : [err.message, note].compact.join("\n\n")
+      file.delete(:error) unless file[:error]
+    end
+
+    # The first of git's two arg variants (see pick_args) that passes, or nil.
+    def section_args(base, section, *extra, chdir: @root)
+      [base + ["--recount"], base].find { |a| passes?(a + extra, section, chdir) }
+    end
+
+    # Returns [outcome, error]; outcome is nil when there is no usable base.
+    def merge_with_base(file, section, merged)
+      old = section[/^index (\h{7,40})\.\.\h{7,40}/, 1]
+      store = AiBlobStore.new(@root)
+      base_bytes = old && !old.match?(/\A0+\z/) && store.find(old)
+      return [nil, NO_BASE] unless base_bytes
+
+      target = Dir.mktmpdir("mbeditor_merge_") do |dir|
+        dest = File.join(dir, file[:path])
+        FileUtils.mkdir_p(File.dirname(dest))
+        File.binwrite(dest, base_bytes)
+        args = section_args(GIT_APPLY, section, "--check", chdir: dir) or return [nil, NO_BASE]
+        run!(args, section, chdir: dir)
+        File.binread(dest)
+      end
+      store.put(target)
+
+      current = File.binread(File.join(@root, file[:path]))
+      return ["already_applied", nil] if current == target
+
+      three_way(file, current, base_bytes, target, merged)
+    rescue SystemCallError => e
+      [nil, e.message]
+    end
+
+    def three_way(file, current, base_bytes, target, merged)
+      Dir.mktmpdir("mbeditor_merge_") do |dir|
+        ours = File.join(dir, "ours")
+        File.binwrite(ours, current)
+        File.binwrite(File.join(dir, "base"), base_bytes)
+        File.binwrite(File.join(dir, "theirs"), target)
+        r = run(%w[git merge-file ours base theirs], nil, chdir: dir)
+        status = r[:exit_status].exitstatus
+        if status == 0
+          result = File.binread(ours)
+          # The patch's change is already in the file alongside local edits.
+          return ["already_applied", nil] if result == current
+
+          merged[file[:path]] = result
+          return ["merged", nil]
+        end
+        return ["conflict", "git merge-file failed: #{r[:stderr].strip}"] unless status.between?(1, 127)
+
+        ["conflict", "#{file[:path]}: your edits and the patch change the same lines (near line #{conflict_line(File.binread(ours), current)})."]
+      end
+    end
+
+    # Line in +current+ where the first conflicting region starts.
+    def conflict_line(marked, current)
+      lines = marked.b.lines
+      start = lines.index { |l| l.start_with?("<<<<<<< ") } or return 1
+      stop = lines.index { |l| l.start_with?("=======") && lines.index(l) >= start } || start
+      ours = lines[(start + 1)...stop]
+      cur = current.b.lines
+      at = ours.empty? ? nil : (0..(cur.length - ours.length)).find { |i| cur[i, ours.length] == ours }
+      at ? at + 1 : start + 1
+    end
+
+    # A file written exactly as the patch says is the base of the next diff in
+    # the chat, so keep it (a merge keeps its own target). Best effort.
+    def remember(files, sections)
+      return unless sections.length == files.length
+
+      store = AiBlobStore.new(@root)
+      files.zip(sections) do |f, sec|
+        id = sec[/^index \h+\.\.(\h{7,40})/, 1]
+        next unless id && f[:outcome] == "clean" && f[:status] != :deleted
+
+        bytes = File.binread(File.join(@root, f[:path]))
+        store.put(bytes) if AiBlobStore.sha(bytes).start_with?(id)
+      end
+    rescue SystemCallError
+      nil
+    end
+
+    # Clean sections in one git apply, then the merged files. Conflicts and
+    # already-applied files are never touched.
+    def write(files, sections, merged, base, blocked)
+      clean = files.zip(sections).select { |f, _| f[:outcome] == "clean" }.map(&:last).join
+      unless clean.empty?
+        args, err = pick_args(base, clean)
+        raise err if err
+
+        run!(args, clean)
+      end
+      merged.each do |rel, bytes|
+        reject_unsafe!([rel])
+        full = File.join(@root, rel)
+        raise Error, "Refusing to touch #{rel.inspect}: this path is excluded from editing." if blocked&.call(rel)
+        raise Error, "Refusing to write through a symbolic link: #{rel.inspect}." if File.symlink?(full)
+
+        FileOperationService.new(@root).save(full, bytes)
+      end
+    rescue FileOperationService::FileTooLargeError
+      raise Error, "A merged file is too large to save."
+    end
+
+    def run(cmd, stdin = nil, chdir: @root)
+      ProcessRunner.call(cmd, timeout: TIMEOUT, stdin_data: stdin, chdir: chdir, max_bytes: OUTPUT_CAP)
     rescue ProcessRunner::TimeoutError
       raise Error, "git timed out after #{TIMEOUT}s."
     rescue Errno::EPIPE
@@ -175,8 +331,8 @@ module Mbeditor
       raise Error, "git is not installed; it is needed to apply patches."
     end
 
-    def run!(cmd, stdin)
-      r = run(cmd, stdin)
+    def run!(cmd, stdin, chdir: @root)
+      r = run(cmd, stdin, chdir: chdir)
       raise Error, (r[:stderr].presence || r[:stdout]).strip unless r[:exit_status].success?
 
       r

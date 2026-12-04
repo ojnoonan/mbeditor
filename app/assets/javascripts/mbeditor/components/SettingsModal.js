@@ -107,8 +107,7 @@ var SETTINGS_ROWS = [
 
   { header: 'AI export' },
   { key: 'rememberAiSelection', type: 'checkbox', label: 'Remember AI export selection', title: 'Save the ticked folders and files of Export project for AI in this project. Off: every export starts from the Rails defaults', def: true },
-  { key: 'aiBundleBranch', type: 'text', label: 'Bundle branch', title: 'Branch part of the export file name. Blank uses the current git branch', def: '' },
-  { key: 'aiBundleTimestamp', type: 'checkbox', label: 'Timestamp in bundle file name', title: 'On: name-branch-20260101-0900.md, a new name each export. Off: name-branch.md, always the same', def: true },
+  { key: 'aiAutoCloseAfterApply', type: 'checkbox', label: 'Close AI dialog after applying a diff', title: 'On: the dialog closes once a diff is applied. Off: it stays open so the next diff can be pasted', def: false },
 
   { header: 'RuboCop' },
   { key: 'rubocopLintEnabled', type: 'checkbox', label: 'Enable RuboCop linting', title: 'Run RuboCop in the background and show lint warnings/errors as markers in the editor gutter', def: true },

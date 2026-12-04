@@ -21,7 +21,7 @@
     "yjs": "13.6.31"
   },
   "overrides": {
-    "dompurify": "3.4.17"
+    "dompurify": "3.5.1"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

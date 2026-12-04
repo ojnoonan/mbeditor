@@ -26,12 +26,12 @@ module Mbeditor
       Mbeditor.configure { |c| c.excluded_paths = Configuration.new.excluded_paths }
     end
 
-    def post_patch(check:, patch: PATCH, headers: { "X-Mbeditor-Client" => "1" })
-      post "/mbeditor/apply_patch", params: { patch: patch, check: check }, as: :json, headers: headers
+    def post_patch(check:, patch: PATCH, headers: { "X-Mbeditor-Client" => "1" }, **extra)
+      post "/mbeditor/apply_patch", params: { patch: patch, check: check, **extra }, as: :json, headers: headers
     end
 
     test "ai_bundle downloads markdown with size headers" do
-      get "/mbeditor/ai_bundle", params: { paths: ["lib", "a.txt"] }
+      post "/mbeditor/ai_bundle", params: { paths: ["lib", "a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :success
       assert_equal "text/markdown", response.media_type
@@ -41,23 +41,64 @@ module Mbeditor
       assert_includes response.body, "=== FILE: lib/b.rb (1 lines) ==="
     end
 
-    test "ai_bundle name, branch and timestamp params shape the file name" do
-      get "/mbeditor/ai_bundle", params: { paths: ["a.txt"], name: "my app", branch: "release/1.2", timestamp: "0" }
-
-      assert_match(/filename="my-app-release-1\.2\.md"/, response.headers["Content-Disposition"])
+    test "ai_bundle takes 300 paths in a POST body without a URL limit" do
+      paths = Array.new(300) { |i| "lib/dir_with_a_long_name_#{i}/file_#{i}.rb" }
+      post "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["a.txt"] + paths }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :not_found
+      post "/mbeditor/ai_bundle", params: { prompt: 1, paths: Array.new(300) { "a.txt" } }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :success
     end
 
-    test "ai_bundle prompt names the file the same params would download" do
-      get "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["a.txt"], name: "proj", branch: "dev", timestamp: "0" }
+    test "ai_bundle POST without the client header is forbidden" do
+      post "/mbeditor/ai_bundle", params: { paths: ["a.txt"] }, as: :json
+      assert_response :forbidden
+    end
 
-      assert_includes response.body, "`proj-dev.md` is a large source bundle"
-      assert_includes response.body, 'BUNDLE = "/mnt/data/proj-dev.md"'
+    test "ai_bundle name is a template and the resolved file name is in a header" do
+      post "/mbeditor/ai_bundle", params: { paths: ["a.txt"], name: "my app {date}" }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+
+      name = response.headers["X-Mbeditor-Bundle-Filename"]
+      assert_match(/\Amy-app-\d{8}\.md\z/, name)
+      assert_match(/filename="#{Regexp.escape(name)}"/, response.headers["Content-Disposition"])
+    end
+
+    test "ai_bundle ignores the retired branch and timestamp params" do
+      post "/mbeditor/ai_bundle", params: { paths: ["a.txt"], name: "p", branch: "release/1.2", timestamp: "0" }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+
+      assert_equal "p.md", response.headers["X-Mbeditor-Bundle-Filename"]
+    end
+
+    test "ai_bundle prompt names the file the same name would download, with the header on every response" do
+      post "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["a.txt"], name: "proj" }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+
+      assert_equal "proj.md", response.headers["X-Mbeditor-Bundle-Filename"]
+      assert_includes response.body, "`proj.md` is a large source bundle"
+      assert_includes response.body, 'BUNDLE = "/mnt/data/proj.md"'
+
+      post "/mbeditor/ai_bundle", params: { prompt: 1, name: "proj" }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_equal "proj.md", response.headers["X-Mbeditor-Bundle-Filename"]
+    end
+
+    test "ai_bundle header names the .zip when the bundle splits" do
+      with_max_bytes(8) { post "/mbeditor/ai_bundle", params: { paths: ["lib", "a.txt"], split: 1, name: "proj" }, as: :json, headers: { "X-Mbeditor-Client" => "1" } }
+      assert_equal "proj.zip", response.headers["X-Mbeditor-Bundle-Filename"]
+
+      with_max_bytes(8) { post "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["lib", "a.txt"], split: 1, name: "proj" }, as: :json, headers: { "X-Mbeditor-Client" => "1" } }
+      assert_equal "proj.zip", response.headers["X-Mbeditor-Bundle-Filename"]
+    end
+
+    test "a downloaded bundle stores its files for later merges, the prompt does not" do
+      post "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      refute File.exist?(File.join(@workspace, AiBlobStore::DIR))
+
+      post "/mbeditor/ai_bundle", params: { paths: ["a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_equal [AiBlobStore.sha("one\ntwo\n")], Dir.children(File.join(@workspace, AiBlobStore::DIR))
     end
 
     test "ai_bundle never sends the default junk directories" do
       FileUtils.mkdir_p(File.join(@workspace, "node_modules"))
       File.write(File.join(@workspace, "node_modules", "x.js"), "JUNK\n")
-      get "/mbeditor/ai_bundle", params: { paths: ["node_modules", "a.txt"] }
+      post "/mbeditor/ai_bundle", params: { paths: ["node_modules", "a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :success
       refute_includes response.body, "=== FILE: node_modules/"
@@ -96,7 +137,7 @@ module Mbeditor
       assert_equal "- Mine.\n", File.read(File.join(@workspace, "tmp", "mbeditor-ai-prompt.md"))
       refute File.exist?(File.join(@workspace, "docs"))
 
-      get "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["a.txt"] }
+      post "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
       assert_includes response.body, "- Mine."
     end
 
@@ -119,7 +160,7 @@ module Mbeditor
     end
 
     test "ai_bundle without split stays one md even when large" do
-      with_max_bytes(8) { get "/mbeditor/ai_bundle", params: { paths: ["lib", "a.txt"] } }
+      with_max_bytes(8) { post "/mbeditor/ai_bundle", params: { paths: ["lib", "a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" } }
 
       assert_response :success
       assert_equal "text/markdown", response.media_type
@@ -127,7 +168,7 @@ module Mbeditor
     end
 
     test "ai_bundle with split=1 too big for one file downloads one zip of numbered parts" do
-      with_max_bytes(8) { get "/mbeditor/ai_bundle", params: { paths: ["lib", "a.txt"], split: 1 } }
+      with_max_bytes(8) { post "/mbeditor/ai_bundle", params: { paths: ["lib", "a.txt"], split: 1 }, as: :json, headers: { "X-Mbeditor-Client" => "1" } }
       name = File.basename(@workspace)
 
       assert_response :success
@@ -142,21 +183,21 @@ module Mbeditor
     end
 
     test "ai_bundle that fits is one md with Parts 1" do
-      get "/mbeditor/ai_bundle", params: { paths: ["a.txt"] }
+      post "/mbeditor/ai_bundle", params: { paths: ["a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_equal "1", response.headers["X-Mbeditor-Bundle-Parts"]
       assert_equal "text/markdown", response.media_type
     end
 
     test "ai_bundle ignores the retired parts and part params" do
-      get "/mbeditor/ai_bundle", params: { paths: ["a.txt"], parts: 3, part: 2 }
+      post "/mbeditor/ai_bundle", params: { paths: ["a.txt"], parts: 3, part: 2 }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :success
       assert_match(/-\d{8}-\d{4}\.md"/, response.headers["Content-Disposition"])
     end
 
     test "ai_bundle prompt=1 with paths names the .md when the selection fits" do
-      get "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["lib", "a.txt"] }
+      post "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["lib", "a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :success
       assert_equal "1", response.headers["X-Mbeditor-Bundle-Parts"]
@@ -165,7 +206,7 @@ module Mbeditor
     end
 
     test "ai_bundle prompt=1 with paths names the one .zip when the selection splits" do
-      with_max_bytes(8) { get "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["lib", "a.txt"], split: 1 } }
+      with_max_bytes(8) { post "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["lib", "a.txt"], split: 1 }, as: :json, headers: { "X-Mbeditor-Client" => "1" } }
 
       assert_response :success
       assert_equal "2", response.headers["X-Mbeditor-Bundle-Parts"]
@@ -174,14 +215,14 @@ module Mbeditor
     end
 
     test "ai_bundle prompt=1 with a selection too big for three parts is 413" do
-      with_max_bytes(2) { get "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["lib", "a.txt"], split: 1 } }
+      with_max_bytes(2) { post "/mbeditor/ai_bundle", params: { prompt: 1, paths: ["lib", "a.txt"], split: 1 }, as: :json, headers: { "X-Mbeditor-Client" => "1" } }
 
       assert_response :content_too_large
       assert_match(/even split into 3 parts/, JSON.parse(response.body)["error"])
     end
 
     test "ai_bundle prompt=1 returns the plain-text prompt without needing paths" do
-      get "/mbeditor/ai_bundle", params: { prompt: 1 }
+      post "/mbeditor/ai_bundle", params: { prompt: 1 }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :success
       assert_equal "text/plain", response.media_type
@@ -191,20 +232,20 @@ module Mbeditor
     end
 
     test "ai_bundle rejects paths outside the workspace" do
-      get "/mbeditor/ai_bundle", params: { paths: ["../etc"] }
+      post "/mbeditor/ai_bundle", params: { paths: ["../etc"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :forbidden
     end
 
     test "ai_bundle needs paths" do
-      get "/mbeditor/ai_bundle"
+      post "/mbeditor/ai_bundle", params: {}, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :bad_request
     end
 
     test "ai_bundle over the cap is 413 with a JSON error" do
       File.write(File.join(@workspace, "big.txt"), "a" * 7)
-      with_max_bytes(2) { get "/mbeditor/ai_bundle", params: { paths: ["big.txt"] } }
+      with_max_bytes(2) { post "/mbeditor/ai_bundle", params: { paths: ["big.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" } }
 
       assert_response :content_too_large
       assert_match(/too large/, JSON.parse(response.body)["error"])
@@ -228,11 +269,37 @@ module Mbeditor
       assert_equal "one\nTWO\n", File.read(File.join(@workspace, "a.txt"))
     end
 
-    test "apply_patch failure is 422 with git's message" do
+    test "apply_patch check with a conflict is 200 ok:false with per-file outcomes" do
       post_patch(check: true, patch: PATCH.sub("-two", "-nope"))
 
+      assert_response :success
+      body = JSON.parse(response.body)
+      assert_equal false, body["ok"]
+      assert_equal "conflict", body["files"].first["outcome"]
+      assert_match(/patch does not apply/, body["files"].first["error"])
+    end
+
+    test "apply_patch with a conflict is 422 unless skip_conflicts, which writes the rest" do
+      File.write(File.join(@workspace, "b.txt"), "x\n")
+      patch = PATCH.sub("-two", "-nope") + "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-x\n+y\n"
+
+      post_patch(check: false, patch: patch)
       assert_response :unprocessable_content
-      assert_match(/patch does not apply/, JSON.parse(response.body)["error"])
+      assert_match(/did not apply/, JSON.parse(response.body)["error"])
+      assert_equal "x\n", File.read(File.join(@workspace, "b.txt"))
+
+      assert_broadcasts("mbeditor_editor", 1) { post_patch(check: false, patch: patch, skip_conflicts: true) }
+      assert_response :success
+      assert_equal({ "a.txt" => "conflict", "b.txt" => "clean" }, JSON.parse(response.body)["files"].to_h { |f| [f["path"], f["outcome"]] })
+      assert_equal "y\n", File.read(File.join(@workspace, "b.txt"))
+      assert_equal "one\ntwo\n", File.read(File.join(@workspace, "a.txt"))
+    end
+
+    test "apply_patch with no diff is still a 422 with an error" do
+      post_patch(check: true, patch: "just prose")
+
+      assert_response :unprocessable_content
+      assert JSON.parse(response.body)["error"].present?
     end
 
     test "apply_patch without the client header is forbidden" do
@@ -243,7 +310,7 @@ module Mbeditor
     end
 
     test "ai_bundle 404 names the relative path that was not found" do
-      get "/mbeditor/ai_bundle", params: { paths: ["lib", "gone_dir"] }
+      post "/mbeditor/ai_bundle", params: { paths: ["lib", "gone_dir"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :not_found
       assert_equal "Not found: gone_dir", JSON.parse(response.body)["error"]
@@ -258,7 +325,7 @@ module Mbeditor
 
     test "ai_bundle never lists secrets with content" do
       File.write(File.join(@workspace, ".env"), "TOPSECRET=1\n")
-      get "/mbeditor/ai_bundle", params: { paths: [".", "a.txt"] }
+      post "/mbeditor/ai_bundle", params: { paths: [".", "a.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :success
       refute_includes response.body, "TOPSECRET"
@@ -270,7 +337,7 @@ module Mbeditor
       full = File.join(@workspace, "locked.txt")
       File.write(full, "x")
       File.chmod(0, full)
-      get "/mbeditor/ai_bundle", params: { paths: ["locked.txt"] }
+      post "/mbeditor/ai_bundle", params: { paths: ["locked.txt"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
 
       assert_response :unprocessable_content
       refute_includes response.body, @workspace

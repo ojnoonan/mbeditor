@@ -36,7 +36,8 @@ module Mbeditor
     test "check lists files and writes nothing" do
       result = apply(MODIFY, check: true)
 
-      assert_equal [{ path: "a.txt", added: 1, removed: 1, status: :modified }], result[:files]
+      assert_equal [{ path: "a.txt", added: 1, removed: 1, status: :modified, outcome: "clean" }], result[:files]
+      assert result[:ok]
       assert_equal MODIFY, result[:patch]
       assert_equal "one\ntwo\nthree\n", read("a.txt")
     end
@@ -72,7 +73,7 @@ module Mbeditor
     test "creates and deletes files" do
       create = "diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+hi\n"
       result = apply(create)
-      assert_equal [{ path: "n.txt", added: 1, removed: 0, status: :created }], result[:files]
+      assert_equal [{ path: "n.txt", added: 1, removed: 0, status: :created, outcome: "clean" }], result[:files]
       assert_equal "hi\n", read("n.txt")
 
       delete = "diff --git a/a.txt b/a.txt\ndeleted file mode 100644\n--- a/a.txt\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-one\n-two\n-three\n"
@@ -135,9 +136,13 @@ module Mbeditor
 
     test "a failing hunk returns git's stderr" do
       bad = MODIFY.sub("-two", "-nope")
-      err = assert_raises(PatchApplyService::Error) { apply(bad, check: true) }
+      result = apply(bad, check: true)
 
-      assert_match(/a\.txt/, err.message)
+      refute result[:ok]
+      assert_equal "conflict", result[:files].first[:outcome]
+      assert_match(/a\.txt/, result[:files].first[:error])
+      assert_match(/patch does not apply/, result[:files].first[:error])
+      err = assert_raises(PatchApplyService::Error) { apply(bad) }
       assert_match(/patch does not apply/, err.message)
     end
 
@@ -240,6 +245,209 @@ module Mbeditor
       result = apply(patch, check: true)
 
       assert_equal [["café.txt", :created]], result[:files].map { |f| [f[:path], f[:status]] }
+    end
+
+    def sandbox_diff(base, edited, path: "a.txt")
+      Dir.mktmpdir("mbeditor_sandbox_") do |sb|
+        system("git", "init", "-q", sb, exception: true)
+        File.binwrite(File.join(sb, path), base)
+        system("git", "-C", sb, "add", "-A", exception: true)
+        system("git", "-C", sb, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "b", exception: true)
+        File.binwrite(File.join(sb, path), edited)
+        `git -C #{sb} diff --full-index`
+      end
+    end
+
+    def store(content)
+      AiBlobStore.new(@dir).put(content)
+    end
+
+    def outcomes(result)
+      result[:files].to_h { |f| [f[:path], f[:outcome]] }
+    end
+
+    test "a patch already applied is reported and never written" do
+      apply(MODIFY)
+      File.write(File.join(@dir, "a.txt"), "one\nTWO\nthree\n")
+      before = File.mtime(File.join(@dir, "a.txt"))
+
+      result = apply(MODIFY)
+
+      assert result[:ok]
+      assert_equal({ "a.txt" => "already_applied" }, outcomes(result))
+      assert_equal before, File.mtime(File.join(@dir, "a.txt"))
+    end
+
+    test "a file edited elsewhere is 3-way merged against the stored base" do
+      base = "one\ntwo\nthree\n"
+      store(base)
+      patch = sandbox_diff(base, "ONE\ntwo\nthree\n")
+      File.write(File.join(@dir, "a.txt"), "one\ntwo\nTHREE\n")
+
+      result = apply(patch, check: true)
+      assert result[:ok]
+      assert_equal({ "a.txt" => "merged" }, outcomes(result))
+      assert_equal "one\ntwo\nTHREE\n", read("a.txt")
+
+      apply(patch)
+      assert_equal "ONE\ntwo\nTHREE\n", read("a.txt")
+    end
+
+    test "the patch's result is stored so a later diff on top of it finds its base" do
+      base = "one\ntwo\nthree\n"
+      store(base)
+      target = "ONE\ntwo\nthree\n"
+      File.write(File.join(@dir, "a.txt"), "one\ntwo\nTHREE\n")
+      apply(sandbox_diff(base, target))
+
+      assert_equal target, AiBlobStore.new(@dir).find(AiBlobStore.sha(target))
+    end
+
+    test "a merged patch re-applied on top of its own result is already_applied" do
+      base = "one\ntwo\nthree\n"
+      store(base)
+      patch = sandbox_diff(base, "one\ntwo\nNEW\nthree\n")
+      File.write(File.join(@dir, "a.txt"), "ONE\ntwo\nthree\n")
+      apply(patch)
+      assert_equal "ONE\ntwo\nNEW\nthree\n", read("a.txt")
+
+      assert_equal({ "a.txt" => "already_applied" }, outcomes(apply(patch, check: true)))
+    end
+
+    test "a hand-edit that equals the patch's result is already_applied" do
+      base = "one\ntwo\nthree\n"
+      store(base)
+      File.write(File.join(@dir, "a.txt"), "ONE\ntwo\nthree\n")
+      patch = sandbox_diff(base, "ONE\ntwo\nthree\n")
+
+      assert_equal({ "a.txt" => "already_applied" }, outcomes(apply(patch, check: true)))
+    end
+
+    test "overlapping edits are a conflict naming the file and line, and nothing is written" do
+      base = "one\ntwo\nthree\n"
+      store(base)
+      patch = sandbox_diff(base, "ONE\ntwo\nthree\n")
+      File.write(File.join(@dir, "a.txt"), "UNO\ntwo\nthree\n")
+
+      result = apply(patch, check: true)
+      refute result[:ok]
+      assert_equal "conflict", result[:files].first[:outcome]
+      assert_match(/a\.txt.*line 1\b/, result[:files].first[:error])
+
+      err = assert_raises(PatchApplyService::Error) { apply(patch) }
+      assert_match(/a\.txt/, err.message)
+      assert_equal "UNO\ntwo\nthree\n", read("a.txt")
+      refute_match(/<<<<<<<|>>>>>>>/, read("a.txt"))
+    end
+
+    test "a changed file with an unknown base is a conflict that says so" do
+      patch = sandbox_diff("one\ntwo\nthree\n", "ONE\ntwo\nthree\n")
+      File.write(File.join(@dir, "a.txt"), "one\ntwo\nTHREE\n")
+
+      f = apply(patch, check: true)[:files].first
+      assert_equal "conflict", f[:outcome]
+      assert_match(/patch does not apply/, f[:error])
+      assert_match(/does not know the base/, f[:error])
+    end
+
+    test "a created file that already holds the patch's content is already_applied, other content is a conflict" do
+      create = "diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+hi\n"
+      File.write(File.join(@dir, "n.txt"), "hi\n")
+      assert_equal({ "n.txt" => "already_applied" }, outcomes(apply(create, check: true)))
+
+      File.write(File.join(@dir, "n.txt"), "other\n")
+      result = apply(create, check: true)
+      assert_equal({ "n.txt" => "conflict" }, outcomes(result))
+      refute result[:ok]
+    end
+
+    test "skip_conflicts writes the rest and leaves conflicts and applied files alone" do
+      File.write(File.join(@dir, "b.txt"), "x\n")
+      File.write(File.join(@dir, "c.txt"), "keep\n")
+      base = "one\ntwo\nthree\n"
+      store(base)
+      File.write(File.join(@dir, "a.txt"), "UNO\ntwo\nthree\n")
+      File.write(File.join(@dir, "d.txt"), "d1\nd2\nd3\n")
+      store("d1\nd2\nd3\n")
+      patch = sandbox_diff(base, "ONE\ntwo\nthree\n") +
+              "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-x\n+y\n" \
+              "diff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-old\n+keep\n" +
+              sandbox_diff("d1\nd2\nd3\n", "D1\nd2\nd3\n", path: "d.txt")
+      File.write(File.join(@dir, "d.txt"), "d1\nd2\nD3\n")
+
+      err = assert_raises(PatchApplyService::Error) { apply(patch) }
+      assert_match(/1 file/, err.message)
+      assert_equal "x\n", read("b.txt")
+      assert_equal "d1\nd2\nD3\n", read("d.txt")
+
+      result = PatchApplyService.new(@dir).call(patch, check: false, skip_conflicts: true)
+
+      refute result[:ok]
+      assert_equal({ "a.txt" => "conflict", "b.txt" => "clean", "c.txt" => "already_applied", "d.txt" => "merged" }, outcomes(result))
+      assert_equal "UNO\ntwo\nthree\n", read("a.txt")
+      assert_equal "y\n", read("b.txt")
+      assert_equal "keep\n", read("c.txt")
+      assert_equal "D1\nd2\nD3\n", read("d.txt")
+    end
+
+    test "a merged path is refused when blocked, before anything is written" do
+      base = "one\ntwo\nthree\n"
+      store(base)
+      File.write(File.join(@dir, "a.txt"), "one\ntwo\nTHREE\n")
+
+      assert_raises(PatchApplyService::Error) do
+        PatchApplyService.new(@dir).call(sandbox_diff(base, "ONE\ntwo\nthree\n"), check: false, blocked: ->(rel) { rel == "a.txt" })
+      end
+      assert_equal "one\ntwo\nTHREE\n", read("a.txt")
+    end
+
+    test "a merge never writes through a symlink" do
+      base = "one\ntwo\nthree\n"
+      store(base)
+      outside = File.join(Dir.mktmpdir("mbeditor_out_"), "t.txt")
+      File.write(outside, "one\ntwo\nTHREE\n")
+      File.delete(File.join(@dir, "a.txt"))
+      File.symlink(outside, File.join(@dir, "a.txt"))
+
+      assert_raises(PatchApplyService::Error) { apply(sandbox_diff(base, "ONE\ntwo\nthree\n")) }
+      assert_equal "one\ntwo\nTHREE\n", File.read(outside)
+    end
+
+    test "a patch that applies as a whole stays on the fast path with every file clean" do
+      result = apply(MODIFY + "diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+hi\n")
+
+      assert_equal %w[clean clean], result[:files].map { |f| f[:outcome] }
+      assert result[:ok]
+    end
+
+    test "a clean apply keeps its result, so the next diff in the chat can be merged" do
+      base = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+      File.write(File.join(@dir, "a.txt"), base)
+      store(base)
+      v2 = "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+      apply(sandbox_diff(base, v2))
+      File.write(File.join(@dir, "a.txt"), "ONE\ntwo\nthree\nfour\nFIVE\nsix\nseven\n")
+
+      result = apply(sandbox_diff(v2, "ONE\nTWO\nthree\nfour\nfive\nsix\nseven\n"))
+
+      assert_equal({ "a.txt" => "merged" }, outcomes(result))
+      assert_equal "ONE\nTWO\nthree\nfour\nFIVE\nsix\nseven\n", read("a.txt")
+    end
+
+    test "export_branches is empty on the export branch, filled elsewhere, empty with no manifest" do
+      id = AiBlobStore.sha(File.read(File.join(@dir, "a.txt")))
+      patch = MODIFY.sub("--- a/a.txt", "index #{id[0, 7]}..#{'b' * 7} 100644\n--- a/a.txt")
+      assert_equal [], apply(patch, check: true)[:export_branches]
+
+      AiBlobStore.new(@dir).put(File.read(File.join(@dir, "a.txt")))
+      AiBlobStore.new(@dir).record_branch([id], "feature/x")
+      git = %w[git -c user.name=t -c user.email=t@t -C] + [@dir]
+      system(*git, "add", ".", exception: true)
+      system(*git, "commit", "-qm", "x", exception: true)
+      system(*git, "checkout", "-qB", "main", exception: true)
+      assert_equal ["feature/x"], apply(patch, check: true)[:export_branches]
+      system(*git, "checkout", "-qB", "feature/x", exception: true)
+      assert_equal [], apply(patch, check: true)[:export_branches]
     end
   end
 end
