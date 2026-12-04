@@ -15,7 +15,7 @@ module Mbeditor
     get    'file',            to: 'editors#show'
     get    'raw',             to: 'editors#raw'
     get    'archive',         to: 'editors#archive'
-    get    'ai_bundle',       to: 'editors#ai_bundle'
+    post   'ai_bundle',       to: 'editors#ai_bundle'
     get    'ai_selection',    to: 'editors#ai_selection'
     post   'ai_selection',    to: 'editors#save_ai_selection'
     get    'ai_prompt',       to: 'editors#ai_prompt'

@@ -103,17 +103,26 @@ module Mbeditor
     test "the protocol commits before it writes the patch and never defers the commit to after the reply" do
       prompt = prompt_for(1, "proj")
 
-      assert_operator prompt.index("commit -qm reply"), :<, prompt.index("diff HEAD~1 HEAD")
+      assert_operator prompt.index("commit -qm reply"), :<, prompt.index("diff --full-index HEAD~1 HEAD")
       assert_includes prompt, "git -C project status --porcelain"
       assert_includes prompt, "mbeditor-N.patch"
-      assert_operator prompt.index('reply "no changes"'), :<, prompt.index("diff HEAD~1 HEAD")
+      assert_operator prompt.index('reply "no changes"'), :<, prompt.index("diff --full-index HEAD~1 HEAD")
       refute_match(/probably dead|NO LIVE/, prompt)
       refute_includes prompt, "After replying"
       assert_operator prompt.index(AiBundleService::PROTOCOL), :<, prompt.index(AiBundleService::DEFAULT_INSTRUCTIONS)
     end
 
+    test "the protocol asks for full-index patch files, never retyped, and a precise failure report" do
+      prompt = prompt_for(1, "proj")
+
+      assert_includes prompt, "git -C project diff --full-index HEAD~1 HEAD"
+      assert_includes prompt, "Always save it as /mnt/data/mbeditor-N.patch and give it as a download. Never retype or paste a patch in chat"
+      assert_includes prompt, "ask me for the error the editor showed"
+      refute_includes prompt, "paste it byte-for-byte"
+    end
+
     test "the typed prompt stays short" do
-      assert_operator prompt_for(1, "proj").length, :<, 6000
+      assert_operator prompt_for(1, "proj").length, :<, 6600
     end
 
     test "a never-edited legacy seed reads as the default, an edited one is kept, and docs is never written" do
@@ -154,56 +163,98 @@ module Mbeditor
       assert_equal svc.bundle_name.sub(/\.md\z/, ".zip"), AiBundleService.zip_filename(svc.bundle_name)
     end
 
-    test "the name is <name>-<branch>-<stamp>.md, the branch being the current one" do
+    def name_for(template, dir = @dir)
+      AiBundleService.new(dir, name: template).bundle_name
+    end
+
+    test "the default name is {project}-{branch}-{timestamp}.md, the branch being the current one" do
       git_repo("feature/x")
 
-      assert_match(/\A#{Regexp.escape(File.basename(@dir))}-feature-x-\d{8}-\d{4}\.md\z/, AiBundleService.new(@dir).bundle_name)
+      assert_match(/\A#{Regexp.escape(File.basename(@dir))}-feature-x-\d{8}-\d{4}\.md\z/, name_for(nil))
+      assert_equal name_for(nil), name_for("  ")
     end
 
-    test "timestamp off gives the same name every time" do
+    test "every placeholder is substituted and each value made filename-safe" do
+      git_repo("release/1.2")
+      assert_match(/\A#{Regexp.escape(File.basename(@dir))}-release-1\.2-\d{8}-\d{4}-\d{8}-\d{4}\.md\z/,
+                   name_for("{project}-{branch}-{date}-{time}-{timestamp}"))
+      assert_equal "#{File.basename(@dir)}.md", name_for("{project}")
+      assert_match(/\Aa-\d{8}\.md\z/, name_for("a-{date}"))
+      assert_match(/\Aa-\d{4}\.md\z/, name_for("a {time}"))
+      assert_match(/\Aa-\d{8}-\d{4}\.md\z/, name_for("a/{timestamp}"))
+    end
+
+    test "an empty branch leaves no double dash and a blank result falls back" do
+      assert_match(/\Aproj-\d{8}-\d{4}\.md\z/, name_for("{project}-{branch}-{timestamp}", File.join(Dir.mktmpdir("mbeditor_nogit_"), "proj")))
+      assert_equal "bundle.md", name_for("///")
+      assert_equal "bundle.md", name_for("{branch}", File.join(Dir.mktmpdir("mbeditor_nogit_"), "proj"))
+    end
+
+    test "a detached HEAD leaves the branch out" do
       git_repo("main")
-      name = AiBundleService.new(@dir, timestamp: false).bundle_name
+      system("git", "-C", @dir, "checkout", "-q", "--detach", exception: true)
 
-      assert_equal "#{File.basename(@dir)}-main.md", name
-      assert_equal "#{File.basename(@dir)}-main-1-of-2.md", AiBundleService.part_filename(name, 1, 2)
+      assert_equal "#{File.basename(@dir)}-x.md", name_for("{project}-{branch}-x")
     end
 
-    test "name and branch overrides are made filename-safe, blank ones fall back" do
-      git_repo("main")
-      svc = ->(**o) { AiBundleService.new(@dir, timestamp: false, **o).bundle_name }
-
-      assert_equal "my-app-release-1.2.md", svc.call(name: "my app", branch: "release/1.2")
-      assert_equal "a-b-c-main.md", svc.call(name: "../a/b\nc")
-      assert_equal "#{File.basename(@dir)}-main.md", svc.call(name: "///", branch: "")
-      assert_equal "#{File.basename(@dir)}-wip.md", svc.call(name: nil, branch: " wip ")
+    test "an unknown placeholder becomes literal safe text" do
+      assert_equal "a-nope-b.md", name_for("a-{nope}-b")
+      assert_equal "my-app.md", name_for("my app")
     end
 
-    test "a detached HEAD or no repo leaves the branch part out" do
-      assert_equal "proj.md", AiBundleService.new(File.join(Dir.mktmpdir("mbeditor_nogit_"), "proj"), timestamp: false).bundle_name
+    test "the stamp is taken once per instance, and part and zip names follow it" do
+      svc = AiBundleService.new(@dir)
+
+      assert_equal svc.bundle_name, svc.bundle_name
+      assert_equal svc.bundle_name.sub(/\.md\z/, "-1-of-2.md"), AiBundleService.part_filename(svc.bundle_name, 1, 2)
+      assert_equal svc.bundle_name.sub(/\.md\z/, ".zip"), AiBundleService.zip_filename(svc.bundle_name)
     end
 
     test "earlier bundles saved in the workspace root are not bundled again" do
       base = File.basename(@dir)
       git_repo("main")
       ["#{base}-main-20200101-0900.md", "#{base}-main-20200101-0900 (1).md", "#{base}-main-20200101-0900.zip",
-       "#{base}-main.md", "#{base}-main (1).md", "#{base}-main.zip", "#{base}-other-20200101-0900.md",
+       "#{base}-main-20200101-0900-1-of-2.md", "#{base}-other-20200101-0900.md",
        "#{base}-20200101-0900.md", "#{base}-bundle-20200101-0900.md"].each { |n| put(n, "old\n") }
-      put("sub/#{base}-main.md", "keep\n")
+      put("sub/#{base}-main-20200101-0900.md", "keep\n")
       put("#{base}-notes.md", "keep\n")
       put("#{base}-main-notes.md", "keep\n")
+      put("#{base}-main.md", "keep\n")
       put("ok.txt", "hi\n")
 
-      assert_equal %W[ok.txt #{base}-main-notes.md #{base}-notes.md seed.txt sub/#{base}-main.md].sort, files_in(build(".")[:data]).sort
+      assert_equal %W[ok.txt #{base}-main-notes.md #{base}-main.md #{base}-notes.md seed.txt sub/#{base}-main-20200101-0900.md].sort,
+                   files_in(build(".")[:data]).sort
     end
 
-    test "earlier bundles are recognised without a branch, and under an overridden name" do
+    test "earlier bundles are recognised under a custom template" do
       put("proj-20200101-0900.md", "old\n")
-      put("proj-stuff-20200101-0900 (1).zip", "old\n")
+      put("proj-v2.md", "old\n")
+      put("README.md", "keep\n")
       put("ok.txt", "hi\n")
       put("proj-plain.md", "keep\n")
-      svc = AiBundleService.new(@dir, name: "proj")
 
-      assert_equal %w[ok.txt proj-plain.md], files_in(svc.build([@dir])[:data]).sort
+      assert_equal %w[README.md ok.txt proj-plain.md proj-v2.md], files_in(AiBundleService.new(@dir, name: "proj-{timestamp}").build([@dir])[:data]).sort
+      assert_equal %w[README.md ok.txt proj-20200101-0900.md proj-plain.md], files_in(AiBundleService.new(@dir, name: "proj-v2").build([@dir])[:data]).sort
+    end
+
+    test "a build stores each included file as a git blob, skips ones already there, and not binaries" do
+      put("a.txt", "one\n")
+      put("bin.dat", "a\0b")
+      build("a.txt", "bin.dat")
+      store = File.join(@dir, AiBlobStore::DIR)
+      sha = Digest::SHA1.hexdigest("blob 4\0one\n")
+
+      assert_equal [sha], Dir.children(store)
+      assert_equal "one\n", File.read(File.join(store, sha))
+      assert_nothing_raised { build("a.txt") }
+      assert_equal [sha], Dir.children(store)
+    end
+
+    test "prompt-only planning writes no blobs" do
+      put("a.txt", "one\n")
+      AiBundleService.new(@dir).plan([File.join(@dir, "a.txt")])
+
+      refute File.exist?(File.join(@dir, AiBlobStore::DIR))
     end
 
     test "the prompt file is neither a FILE section nor an index entry" do
@@ -654,23 +705,29 @@ module Mbeditor
       out
     end
 
-    test "the snippet finds a differently stamped upload by glob in the BUNDLE's own directory" do
+    test "the snippet finds a renamed upload by the STOP line, newest first, and warns on a fresh unpack" do
       skip "python3 not installed" unless system("python3", "--version", out: File::NULL, err: File::NULL)
       skip "git not installed" unless system("git", "--version", out: File::NULL, err: File::NULL)
 
       put("a.txt", "one\n")
       markdown = build("a.txt")[:data]
       snippet = markdown[/```python\n(.*?)```/m, 1]
+      assert_includes snippet, AiBundleService::STOP.split(" this file").first
 
       Dir.mktmpdir("mbeditor_glob_") do |sandbox|
-        File.binwrite(File.join(sandbox, "proj[1]-main-20200101-0900 (1).md"), markdown)
-        File.binwrite(File.join(sandbox, "other-main-20200101-0900.md"), "nope\n")
+        File.binwrite(File.join(sandbox, "renamed (1).md"), markdown)
+        File.binwrite(File.join(sandbox, "z-other.md"), "nope\n")
         script = snippet.sub(/^BUNDLE = .*$/) { "BUNDLE = #{File.join(sandbox, "proj[1]-main-20990101-0000.md").inspect}" }
         out, status = Open3.capture2e("python3", "-c", script, chdir: sandbox)
 
         assert status.success?, out
         assert_includes out, "unpacked 1 files"
+        assert_includes out, "edits from earlier replies in this chat are NOT in ./project"
         assert_equal "one\n", File.read(File.join(sandbox, "project/a.txt"))
+
+        out, = Open3.capture2e("python3", "-c", script, chdir: sandbox)
+        assert_includes out, "kept ./project"
+        refute_includes out, "NOT in ./project"
       end
     end
 
