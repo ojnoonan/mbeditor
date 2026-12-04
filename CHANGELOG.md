@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-04
+
+### Added
+- **AI export redesign**: add-only chips build the export from groups —
+  open tabs, files related to open tabs, related to a model (one group per
+  model, so several combine), changed on branch (committed and uncommitted)
+  and Rails defaults. The tree has a filter and file-level picks; the
+  "In this export" list shows why each path is included and removes a path
+  or a whole group.
+- **Diff queue**: paste a reply (one entry per fenced diff) or load several
+  `.patch` files; each is checked on arrival and shows per-file outcomes
+  (clean, merged, already applied, conflict). Apply one, apply all ready, or
+  apply the rest around a conflict; copy a conflict's error for the chat.
+- **3-way merge apply**: exported file contents are kept by git blob id under
+  `tmp/mbeditor_ai_blobs/` (pruned at 256 MB). A diff that no longer applies
+  is merged against its base, keeping local edits; conflicts never write
+  markers. A queue card warns when the base was exported on another branch.
+- **Close AI dialog after applying a diff** setting, off by default.
+- Export file name is a template, prefilled with
+  `{project}-{branch}-{timestamp}`; placeholders `{project} {branch} {date}
+  {time} {timestamp}`. The old bundle branch and timestamp settings migrate
+  into it.
+
+### Changed
+- AI prompt: patches are made with `--full-index` and always delivered as a
+  download, never retyped in chat; the unpack snippet says when it had to
+  unpack fresh.
+
+### Fixed
+- Exporting 100+ files no longer fails with HTTP 414: `ai_bundle` is a POST.
+- Adding related files that a ticked folder already covered silently did
+  nothing; the export now says they are already included.
+
+### Security
+- DOMPurify override raised to 3.5.1 (GHSA-qm7q-q8h9-jg8q), Monaco rebuilt.
+
 ## [0.15.1] - 2026-12-03
 
 ### Added
