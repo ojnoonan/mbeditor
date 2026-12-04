@@ -18,6 +18,8 @@ module Mbeditor
     post   'ai_bundle',       to: 'editors#ai_bundle'
     get    'ai_selection',    to: 'editors#ai_selection'
     post   'ai_selection',    to: 'editors#save_ai_selection'
+    get    'ai_queue',        to: 'editors#ai_queue'
+    post   'ai_queue',        to: 'editors#save_ai_queue'
     get    'ai_prompt',       to: 'editors#ai_prompt'
     post   'ai_prompt',       to: 'editors#save_ai_prompt'
     post   'apply_patch',     to: 'editors#apply_patch'

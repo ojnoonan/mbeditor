@@ -97,7 +97,30 @@ module Mbeditor
       nil
     end
 
+    # The AI dialog's apply queue (patch text is stored, never interpreted).
+    AI_QUEUE_MAX_ENTRIES = 50
+    AI_QUEUE_MAX_PATCH_BYTES = 5 * 1024 * 1024
+
+    def read_ai_queue
+      queue = locked_json_file(ai_queue_path).read["queue"]
+      queue.is_a?(Array) ? queue : []
+    rescue JSON::ParserError, Errno::ENOENT
+      []
+    end
+
+    def write_ai_queue(entries)
+      queue = entries.first(AI_QUEUE_MAX_ENTRIES)
+      raise PayloadTooLargeError, "Queue too large" if queue.sum { |e| e["patch"].bytesize } > AI_QUEUE_MAX_PATCH_BYTES
+      file = locked_json_file(ai_queue_path)
+      file.with_lock { file.write({ "queue" => queue }.to_json) }
+      nil
+    end
+
     private
+
+    def ai_queue_path
+      @root.join("tmp", "mbeditor_ai_queue.json")
+    end
 
     def ai_selection_path
       @root.join("tmp", "mbeditor_ai_selection.json")

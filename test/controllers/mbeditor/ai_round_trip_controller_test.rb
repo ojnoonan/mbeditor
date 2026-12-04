@@ -153,6 +153,44 @@ module Mbeditor
       refute File.exist?(File.join(@workspace, "tmp", "mbeditor-ai-prompt.md"))
     end
 
+    test "ai_queue is empty before a save, then round-trips only the allowed fields" do
+      get "/mbeditor/ai_queue"
+      assert_equal [], JSON.parse(response.body)["queue"]
+
+      entry = { name: "a.diff", patch: "--- a\n+++ b\n", status: "applied", appliedAt: "10:00", extra: "x", parsed: [1] }
+      post "/mbeditor/ai_queue", params: { queue: [entry] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :success
+      get "/mbeditor/ai_queue"
+      assert_equal [{ "name" => "a.diff", "patch" => "--- a\n+++ b\n", "status" => "applied", "appliedAt" => "10:00" }], JSON.parse(response.body)["queue"]
+      assert File.exist?(File.join(@workspace, "tmp", "mbeditor_ai_queue.json"))
+
+      post "/mbeditor/ai_queue", params: { queue: [] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      get "/mbeditor/ai_queue"
+      assert_equal [], JSON.parse(response.body)["queue"]
+    end
+
+    test "ai_queue caps entries, rejects oversize and non-array" do
+      many = Array.new(60) { |i| { name: "n#{i}", patch: "p", status: "ready" } }
+      post "/mbeditor/ai_queue", params: { queue: many }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      get "/mbeditor/ai_queue"
+      assert_equal 50, JSON.parse(response.body)["queue"].size
+
+      big = [{ name: "n", patch: "x" * ((5 * 1024 * 1024) + 1), status: "ready" }]
+      post "/mbeditor/ai_queue", params: { queue: big }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :content_too_large
+
+      post "/mbeditor/ai_queue", params: { queue: "nope" }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :unprocessable_content
+      post "/mbeditor/ai_queue", params: { queue: ["s"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :unprocessable_content
+    end
+
+    test "saving the ai_queue needs the client header" do
+      post "/mbeditor/ai_queue", params: { queue: [] }, as: :json
+
+      assert_response :forbidden
+    end
+
     test "saving the ai_selection needs the client header" do
       post "/mbeditor/ai_selection", params: { dirs: ["lib"] }, as: :json
 
