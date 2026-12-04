@@ -239,6 +239,50 @@ var AI_GROUP_PEEK = 3;
 // entries, until the page reloads.
 var aiKeptQueue = { queue: [], selId: null, nextId: 1, pasted: 0 };
 
+// The queue also survives a reload: the patch text and status go to the
+// workspace's tmp dir. Loaded once per page; saves wait for a good load so a
+// failed GET never overwrites the file with an empty queue.
+var aiQueueLoad = null;
+var aiQueueLoadedOk = false;
+var aiQueueSavedJson = '[]';
+var aiQueueSaveTimer = null;
+var aiQueueWire = function () {
+  return aiKeptQueue.queue.map(function (e) {
+    var o = { name: e.name, patch: e.patch, status: e.status };
+    if (e.appliedAt) o.appliedAt = e.appliedAt;
+    return o;
+  });
+};
+var aiLoadQueue = function (base) {
+  if (!aiQueueLoad) {
+    aiQueueLoad = axios.get(base + '/ai_queue').then(function (resp) {
+      var saved = (resp.data && resp.data.queue) || [];
+      if (!aiKeptQueue.queue.length) {
+        aiKeptQueue.queue = saved.map(function (e) {
+          var entry = { id: aiKeptQueue.nextId++, name: e.name, patch: e.patch, status: e.status === 'applied' ? 'applied' : 'checking' };
+          if (e.appliedAt) entry.appliedAt = e.appliedAt;
+          return entry;
+        });
+        if (!aiKeptQueue.selId && aiKeptQueue.queue.length) aiKeptQueue.selId = aiKeptQueue.queue[0].id;
+      }
+      aiQueueSavedJson = JSON.stringify(aiQueueWire());
+      aiQueueLoadedOk = true;
+    }, function () { /* nothing remembered */ });
+  }
+  return aiQueueLoad;
+};
+var aiScheduleQueueSave = function (base) {
+  if (!aiQueueLoadedOk) return;
+  clearTimeout(aiQueueSaveTimer);
+  aiQueueSaveTimer = setTimeout(function () {
+    var wire = aiQueueWire();
+    var json = JSON.stringify(wire);
+    if (json === aiQueueSavedJson) return;
+    aiQueueSavedJson = json;
+    axios.post(base + '/ai_queue', { queue: wire })["catch"](function () { aiQueueSavedJson = null; });
+  }, 500);
+};
+
 var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var h = React.createElement;
   var treeData = _ref.treeData || [];
@@ -689,12 +733,27 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     Object.assign(aiKeptQueue, { selId: selId, nextId: nextId.current, pasted: pastedCount.current });
   }, [queue, selId]);
 
-  // Reopened: an entry not yet applied may no longer match the workspace, and
-  // one still checking when the dialog closed never got its answer.
+  // Save when the persisted fields change (the timer outlives the dialog).
+  React.useEffect(function () { aiScheduleQueueSave(base); }, [queue]);
+
+  // Opened: on the first open this page, load the saved queue first. Then an
+  // entry not yet applied may no longer match the workspace, and one still
+  // checking when the dialog closed never got its answer.
   React.useEffect(function () {
-    qRef.current.filter(function (e) { return e.status !== 'applied'; }).reduce(function (chain, e) {
-      return chain.then(function () { return checkEntry(e.id); });
-    }, Promise.resolve());
+    var alive = true;
+    aiLoadQueue(base).then(function () {
+      if (!alive) return;
+      if (!qRef.current.length && aiKeptQueue.queue.length) {
+        qRef.current = aiKeptQueue.queue;
+        nextId.current = aiKeptQueue.nextId;
+        setQueue(qRef.current);
+        setSelId(aiKeptQueue.selId);
+      }
+      qRef.current.filter(function (e) { return e.status !== 'applied'; }).reduce(function (chain, e) {
+        return chain.then(function () { return checkEntry(e.id); });
+      }, Promise.resolve());
+    });
+    return function () { alive = false; };
   }, []);
 
   // Resolves true when the entry was applied. Closing is left to the caller.

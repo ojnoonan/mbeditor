@@ -415,6 +415,29 @@ module Mbeditor
       render json: { error: "State payload too large" }, status: :content_too_large
     end
 
+    # GET /mbeditor/ai_queue — the AI dialog's apply queue ([] before a save).
+    def ai_queue
+      render json: { queue: editor_state_service.read_ai_queue }
+    end
+
+    # POST /mbeditor/ai_queue — JSON { queue: [{ name, patch, status, appliedAt? }] }
+    def save_ai_queue
+      raw = params.to_unsafe_h[:queue]
+      unless raw.is_a?(Array) && raw.all?(Hash)
+        return render json: { error: "queue must be an array of objects" }, status: :unprocessable_content
+      end
+
+      entries = raw.first(EditorStateService::AI_QUEUE_MAX_ENTRIES).map do |e|
+        entry = %w[name patch status].to_h { |k| [k, e[k].is_a?(String) ? e[k] : ""] }
+        entry["appliedAt"] = e["appliedAt"] if e["appliedAt"].is_a?(String)
+        entry
+      end
+      editor_state_service.write_ai_queue(entries)
+      render json: { ok: true }
+    rescue EditorStateService::PayloadTooLargeError
+      render json: { error: "Queue too large" }, status: :content_too_large
+    end
+
     # GET /mbeditor/ai_prompt — the editable guidance part of the AI prompt.
     def ai_prompt
       render json: { text: AiBundleService.new(workspace_root).instructions }

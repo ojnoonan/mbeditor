@@ -29,6 +29,19 @@ module Mbeditor
       end
     end
 
+    test "ai_queue round-trips, is empty before a save, and rejects oversize patches" do
+      Dir.mktmpdir do |dir|
+        service = EditorStateService.new(Pathname.new(dir))
+        assert_equal [], service.read_ai_queue
+        entry = { "name" => "a", "patch" => "p", "status" => "ready" }
+        service.write_ai_queue([entry])
+        assert_equal [entry], EditorStateService.new(Pathname.new(dir)).read_ai_queue
+        assert_raises(EditorStateService::PayloadTooLargeError) do
+          service.write_ai_queue([entry.merge("patch" => "x" * ((5 * 1024 * 1024) + 1))])
+        end
+      end
+    end
+
     test "write_state / read_state round-trips data" do
       Dir.mktmpdir do |dir|
         service = EditorStateService.new(Pathname.new(dir))
