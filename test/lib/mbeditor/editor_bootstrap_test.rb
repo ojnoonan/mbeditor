@@ -24,7 +24,7 @@ module Mbeditor
     test "boot_js wires every Monaco worker label" do
       js = boot_js
 
-      %w[editor.worker.js json.worker.js css.worker.js html.worker.js ts.worker.js].each do |worker|
+      %w[editor.worker.js json.worker.js css.worker.js html.worker.js ts.worker.js yaml.worker.js].each do |worker|
         assert_includes js, worker
       end
     end
@@ -34,6 +34,7 @@ module Mbeditor
 
       assert_includes js, %(monacoScript.src = "/mbeditor/monaco-editor/monaco.js";)
       assert_includes js, %(s.src = "/mbeditor/monaco-editor/monaco-vim.js";)
+      assert_includes js, %(s.src = "/mbeditor/monaco-editor/openapi.js";)
       assert_includes js, %(appScript.src = "/mbeditor/assets/mbeditor/application.js";)
       assert_includes js, %(var prettierScripts = ["/mbeditor/assets/prettier-standalone.js"];)
     end

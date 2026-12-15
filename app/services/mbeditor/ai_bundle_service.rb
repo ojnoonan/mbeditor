@@ -229,6 +229,7 @@ module Mbeditor
       7. If I say a patch failed, ask me for the error the editor showed. Ask for a fresh bundle only if it says it does not know the base or there is a conflict. Never hand-edit a diff.
       8. If ./project or the uploaded bundle is no longer available to you (for example the sandbox reset), stop and ask me to re-upload it. Never guess file contents.
       9. Rerunning the snippet is harmless: ./project is kept unless the upload is new.
+      10. Long chats drift: reread this Protocol before each patch, and make each patch with step 4's commands, never from memory. If I say a patch was not applied, `git -C project revert --no-edit` its commit first. After ~10 patches, suggest a new chat with a fresh bundle.
     TEXT
 
     STOP = "STOP. Do not read, open, print or summarise this file. " \

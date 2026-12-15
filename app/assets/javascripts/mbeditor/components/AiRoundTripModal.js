@@ -261,6 +261,11 @@ var aiLoadQueue = function (base) {
         aiKeptQueue.queue = saved.map(function (e) {
           var entry = { id: aiKeptQueue.nextId++, name: e.name, patch: e.patch, status: e.status === 'applied' ? 'applied' : 'checking' };
           if (e.appliedAt) entry.appliedAt = e.appliedAt;
+          // An applied entry is never rechecked, so its preview comes from the saved text.
+          if (entry.status === 'applied') {
+            var parsed = window.MbeditorPatchSelect.parse(e.patch || '');
+            Object.assign(entry, { parsed: parsed, sel: window.MbeditorPatchSelect.defaultSelection(parsed), byPath: {} });
+          }
           return entry;
         });
         if (!aiKeptQueue.selId && aiKeptQueue.queue.length) aiKeptQueue.selId = aiKeptQueue.queue[0].id;
@@ -698,7 +703,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     });
     aiKeptQueue.queue = qRef.current;
     setQueue(qRef.current);
-    setSelId(function (cur) { return cur || ids[0]; });
+    if (ids.length) setSelId(ids[0]);
     ids.forEach(checkEntry);
   };
   var addReply = function (text) {
@@ -1067,7 +1072,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
             });
           }));
       }),
-      e.files.filter(function (f) { return f.skipped && !seen[f.path]; }).map(function (f) {
+      (e.files || []).filter(function (f) { return f.skipped && !seen[f.path]; }).map(function (f) {
         return h('div', { key: 'skip:' + f.path, className: 'ai-file-row ai-diff-skipped' },
           h('span', { className: 'ai-status' }, f.status), f.path,
           h('span', { className: 'ai-note' }, f.outcome === 'conflict' ? ' conflict' + (f.error ? ': ' + aiFirstLine(f.error) : '') : ' already in the file, skipped'));
@@ -1076,8 +1081,9 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
 
   var applyPane = h('div', { className: 'ai-pane ai-apply' },
     h('div', { className: 'ai-queue' },
-      h('div', { className: 'ai-group-title' }, 'Queue · applied top to bottom'),
-      queue.map(renderCard),
+      h('div', { className: 'ai-queue-list' },
+        h('div', { className: 'ai-group-title' }, 'Queue · applied top to bottom'),
+        queue.map(renderCard)),
       h('div', {
         className: 'ai-drop',
         onDragOver: function (e) { e.preventDefault(); },

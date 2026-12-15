@@ -37,6 +37,7 @@ module Mbeditor
             else if (label === 'css' || label === 'scss' || label === 'less') file = 'css.worker.js';
             else if (label === 'html' || label === 'handlebars' || label === 'razor') file = 'html.worker.js';
             else if (label === 'typescript' || label === 'javascript') file = 'ts.worker.js';
+            else if (label === 'yaml') file = 'yaml.worker.js';
             return new Worker(base + file);
           }
         };
@@ -101,6 +102,25 @@ module Mbeditor
             window._monacoVimPromise.then(function() { cb(window.MonacoVim); }, function(err) {
               // Clear the cached promise so the next vim-mode toggle retries the load.
               window._monacoVimPromise = null;
+              console.error('Mbeditor: ' + err.message);
+            });
+          };
+
+          // Lazy-load monaco-yaml + the OpenAPI schemas on the first OpenAPI
+          // file: cb(window.MbeditorOpenApi) once ready.
+          window.loadOpenApi = function(cb) {
+            if (window.MbeditorOpenApi) { cb(window.MbeditorOpenApi); return; }
+            if (!window._openApiPromise) {
+              window._openApiPromise = new Promise(function(resolve, reject) {
+                var s = document.createElement('script');
+                s.src = #{js("#{base}/monaco-editor/openapi.js")};
+                s.onload = resolve;
+                s.onerror = function() { reject(new Error('Failed to load OpenAPI support')); };
+                document.head.appendChild(s);
+              });
+            }
+            window._openApiPromise.then(function() { cb(window.MbeditorOpenApi); }, function(err) {
+              window._openApiPromise = null;
               console.error('Mbeditor: ' + err.message);
             });
           };

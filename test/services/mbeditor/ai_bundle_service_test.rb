@@ -122,7 +122,7 @@ module Mbeditor
     end
 
     test "the typed prompt stays short" do
-      assert_operator prompt_for(1, "proj").length, :<, 6600
+      assert_operator prompt_for(1, "proj").length, :<, 7000
     end
 
     test "a never-edited legacy seed reads as the default, an edited one is kept, and docs is never written" do
