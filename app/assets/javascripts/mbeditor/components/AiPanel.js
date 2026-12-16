@@ -1,11 +1,11 @@
 'use strict';
 
-// Round trip with a web chat: "Export" downloads the chosen directories as one
-// markdown bundle to upload; "Apply diff" checks and applies the unified diff
-// the chat replies with. Reuses the schema-modal shell and the import-conflict
-// buttons; refreshing open tabs after an apply is left to the files_changed
-// broadcast the server sends for the write.
-// The export is a set of groups of folders and files (open tabs, related files,
+// Round trip with a web chat, docked as a chat-like panel. The user types a
+// task; mbeditor answers with the markdown bundle to upload and a message to
+// paste. Patches the chat returns are dropped back in, checked, and applied.
+// No AI service is called. Refreshing open tabs after an apply is left to the
+// files_changed broadcast the server sends for the write.
+// The "Files" view picks what the bundle holds: a set of groups of folders and files (open tabs, related files,
 // branch changes, hand-picked), flattened and deduplicated when it is built.
 function aiKnownPaths(nodes, into) {
   nodes.forEach(function (n) {
@@ -17,7 +17,7 @@ function aiKnownPaths(nodes, into) {
 
 // The Rails starting point: these root folders and files, whichever exist. It is
 // the selection whenever nothing is saved (first open, or remembering is off).
-var AI_RAILS_DIRS = ['app', 'config', 'db', 'lib', 'test', 'spec'];
+var AI_RAILS_DIRS = ['app', 'config', 'db', 'docs', 'lib', 'test', 'spec'];
 var AI_RAILS_FILES = /^(Gemfile|Gemfile\.lock|Rakefile|config\.ru|\.rubocop\.yml|README.*)$/;
 
 function aiRailsDefaults(treeData, hidden) {
@@ -33,59 +33,6 @@ function aiHumanSize(bytes) {
 
 // A pasted bundle lands entirely in the chat's context; no sandbox sees it.
 var AI_PASTE_TOKEN_WARN = 100000;
-
-var AI_COLORIZE_MAX_LINES = 2000;
-
-function aiHeaderClass(text) {
-  return /^(---|\+\+\+) /.test(text) ? 'file' : 'meta';
-}
-
-function aiBodyClass(c) {
-  return c === '+' ? 'add' : c === '-' ? 'del' : c === '\\' ? 'meta' : 'ctx';
-}
-
-// One hunk. Plain text nodes first; when Monaco can tokenise the file's
-// language the code is swapped for its markup, keeping the +/- line colours.
-var AiDiffHunk = function AiDiffHunk(_ref) {
-  var h = React.createElement;
-  var lines = _ref.text.replace(/\n$/, '').split('\n');
-  var body = lines.slice(1);
-  var _html = React.useState(null);
-  var html = _html[0];
-  var setHtml = _html[1];
-
-  React.useEffect(function () {
-    setHtml(null);
-    var lang = window.MbeditorLanguageForPath && window.MbeditorLanguageForPath(_ref.path);
-    if (!lang || body.length > AI_COLORIZE_MAX_LINES) return undefined;
-    var cancelled = false;
-    var code = body.filter(function (l) { return l[0] !== '\\'; }).map(function (l) { return l.slice(1); });
-    try {
-      window.monaco.editor.colorize(code.join('\n'), lang, {}).then(function (out) {
-        // Non-breaking spaces would leave a wrapped line no break point but before the code.
-        var parts = out.replace(/&nbsp;|\u00a0/g, ' ').split('<br/>');
-        if (parts.length === code.length + 1 && parts[parts.length - 1] === '') parts.pop();
-        if (!cancelled && parts.length === code.length) setHtml(parts);
-      }, function () { /* plain text stays */ });
-    } catch (e) { /* plain text stays */ }
-    return function () { cancelled = true; };
-  }, [_ref.text, _ref.path]);
-
-  var n = 0;
-  return h('div', { className: _ref.on ? '' : 'ai-diff-off' },
-    h('div', { className: 'ai-diff-line ai-diff-hunk ai-hunk-row' }, _ref.checkbox, lines[0]),
-    body.map(function (l, i) {
-      var colored = html && l[0] !== '\\' ? html[n++] : null;
-      return h('div', { key: i, className: 'ai-diff-line ai-diff-' + aiBodyClass(l[0]) },
-        h('span', { className: 'ai-diff-prefix' }, l[0] || ' '),
-        // colorize returns Monaco's own escaped token markup, built from the
-        // diff text but never containing it raw; this is the one place HTML
-        // is injected, and nothing else from the patch goes through it.
-        colored !== null
-          ? h('span', { dangerouslySetInnerHTML: { __html: colored } })
-          : l.slice(1));
-    }));
-};
 
 // Model constants from the tree: app/models/**/*.rb minus concerns, path
 // camelized the way the server camelizes the query (admin/user_role.rb ->
@@ -235,72 +182,162 @@ function aiClock() {
 
 var AI_GROUP_PEEK = 3;
 
-// The apply queue outlives the dialog: closing and reopening it keeps the
-// entries, until the page reloads.
-var aiKeptQueue = { queue: [], selId: null, nextId: 1, pasted: 0 };
+// A reference the user attached to a message: { type: 'lines', path, start, end },
+// { type: 'file', path }, or a Live site pick { type: 'element', selector, text,
+// template?, components?: [{ name, path?, line?, bundle? }] }. The text form is
+// what the chat sees.
+function aiLineSpan(r) {
+  return r.start === r.end ? String(r.start) : r.start + '-' + r.end;
+}
+function aiQuoted(text) {
+  return text ? ' "' + text + '"' : '';
+}
+function aiElementText(r) {
+  return ['element ' + r.selector + aiQuoted(r.text) + (r.template ? ' in ' + r.template : '')].concat((r.components || []).map(function (c) {
+    return 'component ' + c.name + (c.path ? ' ' + c.path + (c.line ? ':' + c.line : '') : '') + (c.bundle ? ' (bundle ' + c.bundle + ')' : '');
+  })).join('; ');
+}
+function aiRefText(r) {
+  if (r.type === 'element') return aiElementText(r);
+  return r.type === 'lines' ? r.path + ':' + aiLineSpan(r) : r.path;
+}
+function aiRefLabel(r) {
+  if (r.type === 'element') return r.selector.split(' > ').pop() + aiQuoted(r.text && r.text.length > 30 ? r.text.slice(0, 29) + '…' : r.text);
+  var name = r.path.split('/').pop();
+  return r.type === 'lines' ? name + ':' + aiLineSpan(r) : name;
+}
 
-// The queue also survives a reload: the patch text and status go to the
-// workspace's tmp dir. Loaded once per page; saves wait for a good load so a
-// failed GET never overwrites the file with an empty queue.
-var aiQueueLoad = null;
-var aiQueueLoadedOk = false;
-var aiQueueSavedJson = '[]';
-var aiQueueSaveTimer = null;
-var aiQueueWire = function () {
-  return aiKeptQueue.queue.map(function (e) {
+// The message to paste. Only the task and its references: the bundle .md
+// already carries the protocol and prompt.
+function aiMessage(round) {
+  var text = 'TASK: ' + round.task;
+  if (round.refs.length) text += '\n\nReferences:\n' + round.refs.map(function (r) { return '- ' + aiRefText(r); }).join('\n');
+  return text;
+}
+
+function aiFileIcon(path) {
+  return window.getFileIcon ? window.getFileIcon(String(path || '').split('/').pop()) : 'far fa-file-code';
+}
+
+function aiLooksLikeDiff(text) {
+  return /^(diff --git |--- )/m.test(text) && /^@@ /m.test(text);
+}
+
+// Adds a reference to the composer and opens the panel. Called by the editor's
+// "Add to AI message" action as well as the @ picker.
+window.MbeditorAiAddRef = function (ref) {
+  var refs = EditorStore.getState().aiDraftRefs || [];
+  if (!refs.some(function (r) { return aiRefText(r) === aiRefText(ref); })) refs = refs.concat(ref);
+  EditorStore.setState({ aiDraftRefs: refs, isAiPanelVisible: true });
+};
+
+// Server-saved panel state under the workspace's tmp dir, loaded once per
+// page. Saves wait for a good load so a failed GET never overwrites the file
+// with an empty list.
+function aiPersisted(path, key) {
+  var p = { loaded: false, saved: null, timer: null, promise: null };
+  p.load = function (base) {
+    if (!p.promise) {
+      p.promise = axios.get(base + path).then(function (resp) {
+        var v = (resp.data && resp.data[key]) || [];
+        p.saved = JSON.stringify(v);
+        p.loaded = true;
+        return v;
+      }, function () { return null; });
+    }
+    return p.promise;
+  };
+  p.save = function (base, value) {
+    if (!p.loaded) return;
+    clearTimeout(p.timer);
+    p.timer = setTimeout(function () {
+      var json = JSON.stringify(value);
+      if (json === p.saved) return;
+      p.saved = json;
+      var body = {};
+      body[key] = value;
+      axios.post(base + path, body)["catch"](function () { p.saved = null; });
+    }, 500);
+  };
+  return p;
+}
+var aiQueueStore = aiPersisted('/ai_queue', 'queue');
+var aiThreadStore = aiPersisted('/ai_thread', 'rounds');
+
+// The panel's state outlives the panel: closing and reopening it keeps the
+// thread, the apply queue and the half-typed message.
+var aiKept = { queue: [], rounds: [], nextId: 1, pasted: 0, draft: '', load: null };
+
+// What the review tab sees of the panel. The tab reads the queue straight from
+// aiKept and writes ticks back here; the panel, when mounted, follows via
+// aiPublish. `apply` exists only while the panel is mounted.
+var aiListeners = [];
+var aiPublish = function () { aiListeners.slice().forEach(function (f) { f(); }); };
+window.MbeditorAiReview = {
+  entry: function (id) { return aiKept.queue.filter(function (e) { return e.id === id; })[0]; },
+  subscribe: function (fn) {
+    aiListeners.push(fn);
+    return function () { aiListeners = aiListeners.filter(function (f) { return f !== fn; }); };
+  },
+  setSel: function (id, sel) {
+    aiKept.queue = aiKept.queue.map(function (e) { return e.id === id ? Object.assign({}, e, { sel: sel }) : e; });
+    aiPublish();
+  },
+  apply: null
+};
+
+var aiQueueWire = function (queue) {
+  return queue.map(function (e) {
     var o = { name: e.name, patch: e.patch, status: e.status };
     if (e.appliedAt) o.appliedAt = e.appliedAt;
+    if (e.round) o.round = e.round;
     return o;
   });
 };
-var aiLoadQueue = function (base) {
-  if (!aiQueueLoad) {
-    aiQueueLoad = axios.get(base + '/ai_queue').then(function (resp) {
-      var saved = (resp.data && resp.data.queue) || [];
-      if (!aiKeptQueue.queue.length) {
-        aiKeptQueue.queue = saved.map(function (e) {
-          var entry = { id: aiKeptQueue.nextId++, name: e.name, patch: e.patch, status: e.status === 'applied' ? 'applied' : 'checking' };
-          if (e.appliedAt) entry.appliedAt = e.appliedAt;
-          // An applied entry is never rechecked, so its preview comes from the saved text.
-          if (entry.status === 'applied') {
-            var parsed = window.MbeditorPatchSelect.parse(e.patch || '');
-            Object.assign(entry, { parsed: parsed, sel: window.MbeditorPatchSelect.defaultSelection(parsed), byPath: {} });
-          }
-          return entry;
-        });
-        if (!aiKeptQueue.selId && aiKeptQueue.queue.length) aiKeptQueue.selId = aiKeptQueue.queue[0].id;
-      }
-      aiQueueSavedJson = JSON.stringify(aiQueueWire());
-      aiQueueLoadedOk = true;
-    }, function () { /* nothing remembered */ });
+
+// Applied and skipped entries are never rechecked, so their preview comes
+// from the saved text.
+var aiRestoreEntry = function (e) {
+  var settled = e.status === 'applied' || e.status === 'skipped';
+  var entry = { id: aiKept.nextId++, name: e.name, patch: e.patch, status: settled ? e.status : 'checking' };
+  if (e.appliedAt) entry.appliedAt = e.appliedAt;
+  if (e.round) entry.round = e.round;
+  if (settled) {
+    var parsed = window.MbeditorPatchSelect.parse(e.patch || '');
+    Object.assign(entry, { parsed: parsed, sel: window.MbeditorPatchSelect.defaultSelection(parsed), byPath: {} });
   }
-  return aiQueueLoad;
-};
-var aiScheduleQueueSave = function (base) {
-  if (!aiQueueLoadedOk) return;
-  clearTimeout(aiQueueSaveTimer);
-  aiQueueSaveTimer = setTimeout(function () {
-    var wire = aiQueueWire();
-    var json = JSON.stringify(wire);
-    if (json === aiQueueSavedJson) return;
-    aiQueueSavedJson = json;
-    axios.post(base + '/ai_queue', { queue: wire })["catch"](function () { aiQueueSavedJson = null; });
-  }, 500);
+  return entry;
 };
 
-var AiRoundTripModal = function AiRoundTripModal(_ref) {
+// Adopts what the server saved, once per page, unless something was already
+// added locally while the GETs were in flight.
+var aiLoadKept = function (base) {
+  if (!aiKept.load) {
+    aiKept.load = Promise.all([aiQueueStore.load(base), aiThreadStore.load(base)]).then(function (res) {
+      if (res[0] && !aiKept.queue.length) {
+        aiKept.queue = res[0].map(aiRestoreEntry);
+      }
+      if (res[1] && !aiKept.rounds.length) aiKept.rounds = res[1];
+    });
+  }
+  return aiKept.load;
+};
+
+var AiPanel = function AiPanel(_ref) {
   var h = React.createElement;
   var treeData = _ref.treeData || [];
   var onClose = _ref.onClose;
   var prefs = _ref.editorPrefs || {};
   var setPrefs = _ref.setEditorPrefs;
+  var draftRefs = _ref.draftRefs || [];
   var remember = prefs.rememberAiSelection !== false;
   var base = window.mbeditorBasePath();
   var PS = window.MbeditorPatchSelect;
 
-  var _tab = React.useState('export');
-  var tab = _tab[0];
-  var setTab = _tab[1];
+  // 'thread' (the chat) or 'files' (what goes into the bundle).
+  var _view = React.useState('thread');
+  var view = _view[0];
+  var setView = _view[1];
 
   // Export groups: [{id, label, paths, notes}]; null until the server's saved
   // selection (and the hidden list) has arrived. The export is their union.
@@ -371,23 +408,40 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     setMigrated(true);
   }, []);
 
-  // Apply queue, restored from aiKeptQueue. qRef mirrors it so a sequence of
+  // Apply queue, restored from aiKept. qRef mirrors it so a sequence of
   // applies reads what the previous step wrote.
-  var _queue = React.useState(aiKeptQueue.queue);
+  var _queue = React.useState(aiKept.queue);
   var queue = _queue[0];
   var setQueue = _queue[1];
-  var qRef = React.useRef(aiKeptQueue.queue);
-  var _selId = React.useState(aiKeptQueue.selId);
-  var selId = _selId[0];
-  var setSelId = _selId[1];
-  var _draft = React.useState('');
-  var draft = _draft[0];
-  var setDraft = _draft[1];
+  var qRef = React.useRef(aiKept.queue);
   var _result = React.useState({ text: '', error: false, busy: false });
   var result = _result[0];
   var setResult = _result[1];
-  var nextId = React.useRef(aiKeptQueue.nextId);
-  var pastedCount = React.useRef(aiKeptQueue.pasted);
+  var nextId = React.useRef(aiKept.nextId);
+  var pastedCount = React.useRef(aiKept.pasted);
+
+  // The thread: rounds of { id, task, refs, createdAt, bundleName? }.
+  var _rounds = React.useState(aiKept.rounds);
+  var rounds = _rounds[0];
+  var setRounds = function (next) {
+    aiKept.rounds = next;
+    _rounds[1](next);
+  };
+  var _draft = React.useState(aiKept.draft);
+  var draft = _draft[0];
+  var setDraft = function (text) {
+    aiKept.draft = text;
+    _draft[1](text);
+  };
+  var _copiedId = React.useState(null);
+  var copiedId = _copiedId[0];
+  var setCopiedId = _copiedId[1];
+  // The @ picker: { start, query, active } while typing a mention.
+  var _mention = React.useState(null);
+  var mention = _mention[0];
+  var setMention = _mention[1];
+  var composerRef = React.useRef(null);
+  var threadRef = React.useRef(null);
 
   var knownPaths = React.useMemo(function () { return aiKnownPaths(treeData, {}); }, [treeData]);
 
@@ -581,7 +635,8 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
 
   var idle = { busy: false, error: null, stats: null, pendingCopy: null, notice: null };
 
-  var download = function () {
+  // roundId: the thread round whose card started it, which keeps the name.
+  var download = function (roundId) {
     setExp(Object.assign({}, idle, { busy: true }));
     fetchBundle().then(function (r) {
       var objectUrl = URL.createObjectURL(r.blob);
@@ -594,6 +649,9 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       document.body.removeChild(link);
       setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 60000);
       setExp(Object.assign({}, idle, { stats: Object.assign({ filename: r.filename }, r.stats) }));
+      if (typeof roundId === 'string') {
+        setRounds(aiKept.rounds.map(function (x) { return x.id === roundId ? Object.assign({}, x, { bundleName: r.filename }) : x; }));
+      }
     }).catch(function (err) {
       setExp(Object.assign({}, idle, { error: err.message || 'network error' }));
     });
@@ -651,10 +709,14 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
 
   // ---- Apply queue ----------------------------------------------------------
 
+  var setQueueAll = function (next) {
+    qRef.current = next;
+    aiKept.queue = next;
+    setQueue(next);
+    aiPublish();
+  };
   var upd = function (id, fields) {
-    qRef.current = qRef.current.map(function (e) { return e.id === id ? Object.assign({}, e, fields) : e; });
-    aiKeptQueue.queue = qRef.current;
-    setQueue(qRef.current);
+    setQueueAll(qRef.current.map(function (e) { return e.id === id ? Object.assign({}, e, fields) : e; }));
   };
   var entryOf = function (id) { return qRef.current.filter(function (e) { return e.id === id; })[0]; };
 
@@ -694,16 +756,18 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     });
   };
 
+  // New entries belong to the latest round: the message they answer.
   var enqueue = function (items) {
-    var ids = items.map(function (it) {
+    var last = aiKept.rounds[aiKept.rounds.length - 1];
+    var ids = [];
+    var next = qRef.current.concat(items.map(function (it) {
       var id = nextId.current++;
-      var name = it.name || 'Pasted ' + (++pastedCount.current);
-      qRef.current = qRef.current.concat({ id: id, name: name, patch: it.text, status: 'checking' });
-      return id;
-    });
-    aiKeptQueue.queue = qRef.current;
-    setQueue(qRef.current);
-    if (ids.length) setSelId(ids[0]);
+      ids.push(id);
+      var entry = { id: id, name: it.name || 'Pasted ' + (++pastedCount.current), patch: it.text, status: 'checking' };
+      if (last) entry.round = last.id;
+      return entry;
+    }));
+    setQueueAll(next);
     ids.forEach(checkEntry);
   };
   var addReply = function (text) {
@@ -726,40 +790,48 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     return names;
   };
 
+  var unsettled = function (e) { return e.status !== 'applied' && e.status !== 'skipped'; };
   var recheckRest = function () {
-    return qRef.current.filter(function (e) { return e.status !== 'applied' && e.status !== 'checking'; }).reduce(function (chain, e) {
+    return qRef.current.filter(function (e) { return unsettled(e) && e.status !== 'checking'; }).reduce(function (chain, e) {
       return chain.then(function () { return checkEntry(e.id); });
     }, Promise.resolve());
   };
 
-  // The queue itself is written to aiKeptQueue beside every setQueue, so an
-  // apply that closes the dialog in the same tick is still kept.
   React.useEffect(function () {
-    Object.assign(aiKeptQueue, { selId: selId, nextId: nextId.current, pasted: pastedCount.current });
-  }, [queue, selId]);
+    Object.assign(aiKept, { nextId: nextId.current, pasted: pastedCount.current });
+  }, [queue]);
 
-  // Save when the persisted fields change (the timer outlives the dialog).
-  React.useEffect(function () { aiScheduleQueueSave(base); }, [queue]);
+  // Save when the persisted fields change (the timers outlive the panel).
+  React.useEffect(function () { aiQueueStore.save(base, aiQueueWire(queue)); }, [queue]);
+  React.useEffect(function () { aiThreadStore.save(base, rounds); }, [rounds]);
 
-  // Opened: on the first open this page, load the saved queue first. Then an
-  // entry not yet applied may no longer match the workspace, and one still
-  // checking when the dialog closed never got its answer.
+  // Opened: on the first open this page, load the saved thread and queue
+  // first. Then an entry not yet settled may no longer match the workspace,
+  // and one still checking when the panel closed never got its answer.
   React.useEffect(function () {
     var alive = true;
-    aiLoadQueue(base).then(function () {
+    aiLoadKept(base).then(function () {
       if (!alive) return;
-      if (!qRef.current.length && aiKeptQueue.queue.length) {
-        qRef.current = aiKeptQueue.queue;
-        nextId.current = aiKeptQueue.nextId;
-        setQueue(qRef.current);
-        setSelId(aiKeptQueue.selId);
-      }
-      qRef.current.filter(function (e) { return e.status !== 'applied'; }).reduce(function (chain, e) {
+      nextId.current = Math.max(nextId.current, aiKept.nextId);
+      setQueueAll(aiKept.queue);
+      _rounds[1](aiKept.rounds);
+      qRef.current.filter(unsettled).reduce(function (chain, e) {
         return chain.then(function () { return checkEntry(e.id); });
       }, Promise.resolve());
     });
     return function () { alive = false; };
   }, []);
+
+  // Follow the conversation as it grows.
+  React.useEffect(function () {
+    var el = threadRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [rounds.length, queue.length, view]);
+
+  // A reference added from the editor lands here; the next words go after it.
+  React.useEffect(function () {
+    if (draftRefs.length && composerRef.current) composerRef.current.focus();
+  }, [draftRefs.length]);
 
   // Resolves true when the entry was applied. Closing is left to the caller.
   var applyEntry = function (id, skipConflicts) {
@@ -784,9 +856,39 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   var finishApply = function (applied) {
     if (applied && prefs.aiAutoCloseAfterApply === true) onClose();
   };
+
+  // A review tab belongs to its queued patch: once that is applied, skipped or
+  // removed the tab is stale, so it closes.
+  React.useEffect(function () {
+    EditorStore.getState().panes.forEach(function (p) {
+      p.tabs.forEach(function (t) {
+        if (!t.isPatchReview) return;
+        var e = queue.filter(function (q) { return q.id === t.patchReviewId; })[0];
+        if (!e || e.status === 'applied' || e.status === 'skipped') TabManager.closeTab(p.id, t.id);
+      });
+    });
+  }, [queue]);
+
   var applyOne = function (id, skipConflicts) {
     applyEntry(id, skipConflicts).then(finishApply);
   };
+  var applyRef = React.useRef(null);
+  applyRef.current = applyOne;
+  React.useEffect(function () {
+    var follow = function () {
+      if (qRef.current === aiKept.queue) return;
+      qRef.current = aiKept.queue;
+      setQueue(aiKept.queue);
+    };
+    aiListeners.push(follow);
+    window.MbeditorAiReview.apply = function (id) { applyRef.current(id); };
+    aiPublish();
+    return function () {
+      aiListeners = aiListeners.filter(function (f) { return f !== follow; });
+      window.MbeditorAiReview.apply = null;
+      aiPublish();
+    };
+  }, []);
   var applyAll = function () {
     var ids = qRef.current.filter(function (e) { return e.status === 'ready'; }).map(function (e) { return e.id; });
     var any = false;
@@ -798,15 +900,104 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       });
     }, Promise.resolve(true)).then(function () { finishApply(any); });
   };
-
-  var setSel = function (id, i, next) {
-    var e = entryOf(id);
-    var sel = e.sel.slice();
-    sel[i] = next;
-    upd(id, { sel: sel });
+  var removeEntry = function (id) {
+    setQueueAll(qRef.current.filter(function (q) { return q.id !== id; }));
   };
 
-  // ---- Export pane ----------------------------------------------------------
+  // ---- Thread ---------------------------------------------------------------
+
+  var send = function () {
+    var task = draft.trim();
+    if (!task) return;
+    var round = { id: 'r' + Date.now().toString(36), task: task, refs: draftRefs, createdAt: new Date().toISOString() };
+    setRounds(aiKept.rounds.concat(round));
+    setDraft('');
+    setMention(null);
+    EditorStore.setState({ aiDraftRefs: [] });
+  };
+
+  var copyMessage = function (round) {
+    navigator.clipboard.writeText(aiMessage(round)).then(function () { setCopiedId(round.id); },
+      function (err) { setResult({ text: 'Could not copy: ' + (err && err.message || 'clipboard unavailable'), error: true, busy: false }); });
+  };
+
+  var newThread = function () {
+    window.MbeditorDialogs.confirm({
+      title: 'Start a new thread?', confirmLabel: 'New thread', danger: true,
+      message: 'The messages and the patches in this thread are cleared. Applied changes stay in your files.'
+    }).then(function (ok) {
+      if (!ok) return;
+      setQueueAll([]);
+      setRounds([]);
+      setCopiedId(null);
+      setResult({ text: '', error: false, busy: false });
+    });
+  };
+
+  var removeDraftRef = function (ref) {
+    EditorStore.setState({ aiDraftRefs: draftRefs.filter(function (r) { return aiRefText(r) !== aiRefText(ref); }) });
+  };
+
+  var mentionHits = !mention ? []
+    : (mention.query
+      ? SearchService.searchFiles(mention.query).filter(function (d) { return d.type === 'file'; })
+      : openTabPaths.map(function (p) { return { path: p }; })).slice(0, 8);
+
+  var updateMention = function (el) {
+    var before = el.value.slice(0, el.selectionStart);
+    var m = /(^|\s)@([^\s@]*)$/.exec(before);
+    setMention(m ? { start: before.length - m[2].length - 1, query: m[2], active: 0 } : null);
+  };
+  var pickMention = function (hit) {
+    var el = composerRef.current;
+    var start = mention.start;
+    var end = el ? el.selectionStart : draft.length;
+    // The name stays in the sentence ("see order.rb"); the chip carries the path.
+    var name = hit.path.split('/').pop() + ' ';
+    setDraft(draft.slice(0, start) + name + draft.slice(end));
+    setMention(null);
+    window.MbeditorAiAddRef({ type: 'file', path: hit.path });
+    var caret = start + name.length;
+    if (el) setTimeout(function () { el.focus(); el.setSelectionRange(caret, caret); }, 0);
+  };
+
+  var onComposerKeyDown = function (e) {
+    if (mention && mentionHits.length) {
+      var n = mentionHits.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMention(Object.assign({}, mention, { active: (mention.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n }));
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        pickMention(mentionHits[mention.active]);
+        return;
+      }
+    }
+    if (mention && e.key === 'Escape') {
+      e.preventDefault();
+      setMention(null);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  var hasFiles = function (dt) { return !!dt && Array.prototype.indexOf.call(dt.types || [], 'Files') !== -1; };
+  var onPanelDragOver = function (e) {
+    if (hasFiles(e.dataTransfer)) e.preventDefault();
+  };
+  var onPanelDrop = function (e) {
+    if (!hasFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    addFiles(e.dataTransfer.files);
+  };
+
+  // ---- Files view -----------------------------------------------------------
 
   // Per path: how many files sit under it and how many of those the export takes.
   var treeInfo = React.useMemo(function () {
@@ -915,7 +1106,9 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       }, more[g.id] ? 'Show less' : '+ ' + (g.paths.length - AI_GROUP_PEEK) + ' more'));
   };
 
-  var exportPane = h('div', { className: 'ai-pane ai-export' },
+  var exportDisabled = exp.busy || selectedPaths.length === 0;
+
+  var filesView = h('div', { className: 'ai-pane ai-export' },
     h('div', { className: 'ai-chips' },
       h('span', { className: 'ai-hint' }, 'Add'),
       chipButton('tabs', 'Open tabs (' + openTabPaths.length + ')', function () { chipAdd('tabs', 'Open tabs', openTabPaths); }, openTabPaths.length === 0),
@@ -928,7 +1121,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
       }, false, { className: 'ai-chip' + (groups.some(function (g) { return g.id.indexOf('model:') === 0; }) ? ' ai-chip-on' : '') }),
       branchPaths.length > 0 && chipButton('branch', 'Changed on branch (' + branchPaths.length + ')', function () { chipAdd('branch', 'Changed on branch', branchPaths); }),
       chipButton('rails', 'Rails defaults', function () { chipAdd('rails', 'Rails defaults', aiRailsDefaults(treeData, hidden)); },
-        false, { title: 'app, config, db, lib, test, spec and the root Gemfile, Rakefile, README and similar files' }),
+        false, { title: 'app, config, db, docs, lib, test, spec and the root Gemfile, Rakefile, README and similar files' }),
       h('span', { className: 'ai-spacer' }),
       h('button', { type: 'button', className: 'ai-link', disabled: !loaded || groups.length === 0, onClick: function () { commit([]); setChip({ busy: false, note: null }); } }, 'Clear all')),
     (chip.busy || chip.note) && h('div', { className: 'ai-hint ai-chip-note', role: 'status' }, chip.busy ? 'Finding related files...' : chip.note),
@@ -962,7 +1155,7 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
             promptInfo && promptInfo.filename ? ['→ ', h('code', { key: 'n' }, promptInfo.filename), ' · '] : null,
             'placeholders ', h('code', null, '{project} {branch} {date} {time} {timestamp}'))))),
     showPrompt && h('textarea', {
-      className: 'ai-prompt-text', rows: 6, spellCheck: false, disabled: promptText === null, 'aria-label': 'Prompt to paste',
+      className: 'ai-prompt-text', rows: 6, spellCheck: false, disabled: promptText === null, 'aria-label': 'Prompt in the bundle',
       value: promptText === null ? '' : promptText, onChange: function (e) { editPrompt(e.target.value); }
     }),
     exp.error && h('div', { className: 'ai-error' }, exp.error),
@@ -975,26 +1168,36 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
     exp.stats && h('div', { className: 'ai-result' },
       exp.stats.filename + ': ' + exp.stats.files + ' files, ' + aiHumanSize(exp.stats.bytes) +
       ', about ' + Math.round(exp.stats.bytes / 4).toLocaleString() + ' tokens'),
-    exp.notice && h('div', { className: 'ai-result' }, exp.notice)
-  );
+    exp.notice && h('div', { className: 'ai-result' }, exp.notice),
+    h('div', { className: 'ai-files-actions' },
+      h('button', { type: 'button', className: 'import-conflict-btn', 'aria-expanded': showPrompt, onClick: function () { setShowPrompt(!showPrompt); } }, 'Edit prompt'),
+      h('label', { className: 'ai-wrap-toggle' },
+        h('input', { type: 'checkbox', checked: split, onChange: function () { setSplit(!split); } }),
+        'Split into up to 3 files (.zip)'),
+      h('span', { className: 'ai-spacer' }),
+      h('button', {
+        type: 'button', className: 'import-conflict-btn', disabled: exportDisabled || splits,
+        title: splits ? 'Split bundles download as a zip' : undefined, onClick: copyBundle
+      }, 'Copy to clipboard'),
+      h('button', {
+        type: 'button', className: 'import-conflict-btn import-conflict-btn-primary', disabled: exportDisabled, onClick: download
+      }, exp.busy ? 'Building...' : 'Download ' + (splits ? '.zip' : '.md'))));
 
-  // ---- Apply pane -----------------------------------------------------------
+  // ---- Thread view ----------------------------------------------------------
 
-  var selected = queue.filter(function (e) { return e.id === selId; })[0] || null;
-  var previewing = !!selected && !!selected.parsed;
-  var counts = previewing ? PS.count(selected.parsed, selected.sel) : null;
   var readyCount = queue.filter(function (e) { return e.status === 'ready'; }).length;
 
   var statusText = function (e) {
-    return e.status === 'checking' ? 'checking...' : e.status === 'ready' ? 'ready' : e.status === 'applied' ? '✓ applied ' + e.appliedAt
-      : e.status === 'already' ? 'already applied' : e.status === 'conflict' ? '✕ ' + (e.conflicts || 1) + ' conflict' + (e.conflicts === 1 ? '' : 's') : '✕ error';
+    return e.status === 'checking' ? 'checking...' : e.status === 'ready' ? 'applies cleanly' : e.status === 'applied' ? '✓ applied ' + e.appliedAt
+      : e.status === 'skipped' ? 'skipped' : e.status === 'already' ? 'already applied'
+      : e.status === 'conflict' ? '✕ ' + (e.conflicts || 1) + ' conflict' + (e.conflicts === 1 ? '' : 's') : '✕ error';
   };
   var sumLine = function (e) {
     if (!e.files) return '';
     var added = 0;
     var removed = 0;
     e.files.forEach(function (f) { added += f.added || 0; removed += f.removed || 0; });
-    var bits = [e.files.length + ' file' + (e.files.length === 1 ? '' : 's') + ' · +' + added + ' −' + removed];
+    var bits = [(e.files.length === 1 ? '' : e.files.length + ' files · ') + '+' + added + ' −' + removed];
     if (e.already) bits.push(e.already + ' file' + (e.already === 1 ? '' : 's') + ' already applied, skipped');
     if (e.merged) bits.push(e.merged + ' merged');
     return bits.join(' · ');
@@ -1007,169 +1210,162 @@ var AiRoundTripModal = function AiRoundTripModal(_ref) {
   };
 
   var curBranch = ((EditorStore.getState().gitInfo || {}).branch) || '';
-  var renderCard = function (e) {
-    return h('div', {
-      key: e.id, className: 'ai-card' + (e.id === selId ? ' ai-card-on' : '') + ' ai-card-' + e.status,
-      role: 'button', tabIndex: 0, onClick: function () { setSelId(e.id); },
-      onKeyDown: function (ev) { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); setSelId(e.id); } }
-    },
-      h('div', { className: 'ai-card-head' },
-        h('span', { className: 'ai-card-name' }, e.name),
-        h('span', { className: 'ai-card-status' }, statusText(e)),
+  var renderPatch = function (e) {
+    var counts = e.parsed ? PS.count(e.parsed, e.sel) : null;
+    var btn = function (label, onClick, extra) {
+      return h('button', Object.assign({ type: 'button', className: 'import-conflict-btn import-conflict-btn-ghost', onClick: onClick }, extra), label);
+    };
+    return h('div', { key: e.id, className: 'ai-patch ai-card-' + e.status },
+      h('div', { className: 'ai-patch-head' },
+        h('i', { className: 'ai-patch-icon ' + aiFileIcon(e.files && e.files.length === 1 ? e.files[0].path : e.name), 'aria-hidden': 'true' }),
+        h('div', { className: 'ai-patch-info' },
+          h('div', { className: 'ai-card-name', title: e.name }, e.name),
+          h('div', { className: 'ai-card-status' }, [sumLine(e), statusText(e)].filter(Boolean).join(' · '))),
+        e.parsed && btn('Diff', function () { TabManager.openPatchReviewTab(e.id, e.name); }),
+        e.status === 'ready' && btn('Skip', function () { upd(e.id, { status: 'skipped' }); }),
+        e.status === 'ready' && btn('Apply', function () { applyOne(e.id); }, {
+          className: 'import-conflict-btn import-conflict-btn-primary', disabled: result.busy || !counts || counts.selected === 0
+        }),
         e.status !== 'applied' && h('button', {
-          type: 'button', className: 'ai-x', 'aria-label': 'Remove ' + e.name,
-          onClick: function (ev) {
-            ev.stopPropagation();
-            qRef.current = qRef.current.filter(function (q) { return q.id !== e.id; });
-            aiKeptQueue.queue = qRef.current;
-            setQueue(qRef.current);
-            if (selId === e.id) setSelId(qRef.current[0] ? qRef.current[0].id : null);
-          }
-        }, '×')),
+          type: 'button', className: 'ide-icon-btn', 'aria-label': 'Remove ' + e.name, title: 'Remove', onClick: function () { removeEntry(e.id); }
+        }, h('i', { className: 'fas fa-xmark', 'aria-hidden': 'true' }))),
       e.error && h('div', { className: 'ai-card-sub ai-card-err' }, e.error),
-      sumLine(e) && h('div', { className: 'ai-card-sub' }, sumLine(e)),
       e.exportBranches && e.exportBranches.length > 0 && h('div', { className: 'ai-card-sub ai-card-err' },
         'Exported on ' + e.exportBranches.join(', ') + (curBranch ? ' — you\'re on ' + curBranch : '')),
       e.status === 'conflict' && h('div', { className: 'ai-card-links' },
-        h('button', { type: 'button', className: 'ai-link', onClick: function (ev) { ev.stopPropagation(); copyError(e); } }, 'Copy error for the chat'),
+        h('button', { type: 'button', className: 'ai-link', onClick: function () { copyError(e); } }, 'Copy error for the chat'),
         h('button', {
           type: 'button', className: 'ai-link', disabled: result.busy || !e.parsed || !e.parsed.length,
-          onClick: function (ev) { ev.stopPropagation(); applyOne(e.id, true); }
+          onClick: function () { applyOne(e.id, true); }
         }, 'Apply the rest')));
   };
 
-  var renderPreview = function (e) {
-    var seen = {};
-    return h('div', { className: 'ai-diff' + (_ref.wrap ? ' ai-diff-wrap' : ''), tabIndex: 0, 'aria-label': 'Diff preview' },
-      e.parsed.map(function (f, i) {
-        seen[f.path] = true;
-        var s = e.sel[i];
-        var file = e.byPath[f.path];
-        var skipped = !!(file && file.skipped);
-        var all = s.every(Boolean);
-        var some = s.some(Boolean);
-        return h('div', { key: i, className: skipped ? 'ai-diff-skipped' : '' },
-          h('label', { className: 'ai-file-row' },
-            h('input', {
-              type: 'checkbox', checked: all, disabled: skipped,
-              ref: function (el) { if (el) el.indeterminate = some && !all; },
-              onChange: function () { setSel(e.id, i, s.map(function () { return !all; })); }
-            }),
-            h('span', { className: 'ai-status ai-status-' + f.status }, f.status),
-            (f.from ? f.from + ' -> ' : '') + f.path,
-            skipped && h('span', { className: 'ai-note' }, file.outcome === 'conflict' ? ' conflict, not applied' : ' already in the file, skipped')),
-          h('div', { className: some ? '' : 'ai-diff-off' },
-            f.header.replace(/\n$/, '').split('\n').map(function (l, k) {
-              return h('div', { key: k, className: 'ai-diff-line ai-diff-' + aiHeaderClass(l) }, l);
-            })),
-          f.hunks.map(function (text, j) {
-            return h(AiDiffHunk, {
-              key: j, text: text, path: f.path, on: f.atomic ? s[0] : s[j],
-              checkbox: f.atomic ? null : h('input', {
-                type: 'checkbox', checked: !!s[j], disabled: skipped, 'aria-label': 'Include hunk',
-                onChange: function () { var next = s.slice(); next[j] = !s[j]; setSel(e.id, i, next); }
-              })
-            });
-          }));
+  var renderRefs = function (refs, onRemove) {
+    return h('div', { className: 'ai-refs' }, refs.map(function (r) {
+      return h('span', { key: aiRefText(r), className: 'ai-ref', title: aiRefText(r) },
+        h('i', { className: 'ai-ref-icon ' + (r.type === 'element' ? 'fas fa-code' : aiFileIcon(r.path)), 'aria-hidden': 'true' }),
+        h('span', { className: 'ai-ref-label' }, aiRefLabel(r)),
+        onRemove && h('button', {
+          type: 'button', className: 'ai-ref-x', 'aria-label': 'Remove ' + aiRefText(r), onClick: function () { onRemove(r); }
+        }, h('i', { className: 'fas fa-xmark', 'aria-hidden': 'true' })));
+    }));
+  };
+
+  var bundleLabel = splits ? '.ZIP' : '.MD';
+  var renderRound = function (r, first) {
+    var name = r.bundleName || (promptInfo && promptInfo.filename) || 'bundle';
+    var copiedThis = copiedId === r.id;
+    return h(React.Fragment, { key: r.id },
+      h('div', { className: 'ai-turn-user' },
+        r.refs.length > 0 && renderRefs(r.refs),
+        h('div', { className: 'ai-bubble ai-bubble-user' },
+          h('div', { className: 'ai-bubble-text' }, r.task))),
+      h('div', { className: 'ai-bubble ai-bubble-reply' },
+        h('p', { className: 'ai-reply-text' }, 'Ready for the chat. ',
+          h('span', { className: 'ai-reply-note' }, first ? 'Upload the ' + bundleLabel.toLowerCase() + ', then paste the message.' : 'Paste the message into the same chat.')),
+        first && h('div', { className: 'ai-bundle' },
+          h('i', { className: 'ai-bundle-icon ' + (splits ? 'fas fa-file-zipper' : 'fas fa-file-lines'), 'aria-hidden': 'true' }),
+          h('div', { className: 'ai-patch-info' },
+            h('div', { className: 'ai-card-name', title: name }, name),
+            h('div', { className: 'ai-card-status' }, summary)),
+          h('button', {
+            type: 'button', className: 'import-conflict-btn import-conflict-btn-ghost', disabled: exportDisabled, onClick: function () { download(r.id); }
+          }, h('i', { className: 'fas fa-download', 'aria-hidden': 'true' }), exp.busy ? 'Building...' : 'Download')),
+        h('div', { className: 'ai-message-wrap' },
+          h('pre', { className: 'ai-message' }, aiMessage(r)),
+          h('button', {
+            type: 'button', className: 'ide-icon-btn ai-copy-btn', 'aria-label': copiedThis ? 'Copied' : 'Copy message', title: copiedThis ? 'Copied' : 'Copy message',
+            onClick: function () { copyMessage(r); }
+          }, h('i', { className: copiedThis ? 'fas fa-check' : 'far fa-copy', 'aria-hidden': 'true' }))),
+        !first && h('div', { className: 'ai-reply-actions' },
+          h('button', {
+            type: 'button', className: 'import-conflict-btn import-conflict-btn-ghost', disabled: exportDisabled, title: 'The bundle again, for a new chat', onClick: function () { download(r.id); }
+          }, h('i', { className: 'fas fa-download', 'aria-hidden': 'true' }), 'Download again'))),
+      queue.filter(function (e) { return e.round === r.id; }).map(renderPatch));
+  };
+
+  var roundIds = {};
+  rounds.forEach(function (r) { roundIds[r.id] = true; });
+  var loose = queue.filter(function (e) { return !e.round || !roundIds[e.round]; });
+  var statusLine = result.text || exp.error;
+
+  var composerRect = mention && mentionHits.length && composerRef.current ? composerRef.current.getBoundingClientRect() : null;
+
+  var threadView = h(React.Fragment, null,
+    h('div', { className: 'ai-thread', ref: threadRef },
+      rounds.length === 0 && loose.length === 0 && h('div', { className: 'ai-hint ai-thread-empty' },
+        'Describe a change below. mbeditor answers with the bundle to upload and a message to paste into your AI chat. ' +
+        'Drop or paste the patch it sends back here to check and apply it. Cmd/Ctrl+L in the editor adds the selected lines.'),
+      loose.map(renderPatch),
+      rounds.map(function (r, i) { return renderRound(r, i === 0); })),
+    statusLine && h('div', { className: 'ai-status-line' },
+      h('span', { className: (result.text ? result.error : !!exp.error) ? 'ai-error ai-footer-msg' : 'ai-result ai-footer-msg', role: 'status' }, statusLine)),
+    h('div', { className: 'ai-composer' },
+      readyCount > 1 && h('div', { className: 'ai-composer-summary' },
+        h('span', null, readyCount + ' patches ready'),
+        h('span', { className: 'ai-spacer' }),
+        h('button', {
+          type: 'button', className: 'import-conflict-btn import-conflict-btn-ghost', disabled: result.busy, onClick: applyAll
+        }, 'Apply all')),
+      draftRefs.length > 0 && renderRefs(draftRefs, removeDraftRef),
+      h('textarea', {
+        ref: composerRef, value: draft, rows: 2, spellCheck: true, 'aria-label': 'Message to mbeditor',
+        placeholder: rounds.length ? 'Next change… type @ for files' : 'Describe the change… type @ for files',
+        'aria-expanded': !!composerRect, 'aria-controls': composerRect ? 'ai-mention-list' : undefined,
+        'aria-activedescendant': composerRect ? 'ai-mention-' + mention.active : undefined,
+        onChange: function (e) { setDraft(e.target.value); updateMention(e.target); },
+        onClick: function (e) { updateMention(e.target); },
+        onKeyDown: onComposerKeyDown,
+        onPaste: function (e) {
+          var text = e.clipboardData && e.clipboardData.getData('text');
+          if (!text || !aiLooksLikeDiff(text)) return;
+          e.preventDefault();
+          addReply(text);
+        }
       }),
-      (e.files || []).filter(function (f) { return f.skipped && !seen[f.path]; }).map(function (f) {
-        return h('div', { key: 'skip:' + f.path, className: 'ai-file-row ai-diff-skipped' },
-          h('span', { className: 'ai-status' }, f.status), f.path,
-          h('span', { className: 'ai-note' }, f.outcome === 'conflict' ? ' conflict' + (f.error ? ': ' + aiFirstLine(f.error) : '') : ' already in the file, skipped'));
-      }));
-  };
-
-  var applyPane = h('div', { className: 'ai-pane ai-apply' },
-    h('div', { className: 'ai-queue' },
-      h('div', { className: 'ai-queue-list' },
-        h('div', { className: 'ai-group-title' }, 'Queue · applied top to bottom'),
-        queue.map(renderCard)),
-      h('div', {
-        className: 'ai-drop',
-        onDragOver: function (e) { e.preventDefault(); },
-        onDrop: function (e) { e.preventDefault(); addFiles(e.dataTransfer.files); }
-      },
-        h('textarea', {
-          value: draft, spellCheck: false, rows: 3, 'aria-label': 'Paste a reply',
-          placeholder: 'Paste a reply, or drop .patch files. A reply with several diff blocks becomes several entries.',
-          onChange: function (e) { setDraft(e.target.value); },
-          onPaste: function (e) {
-            var text = e.clipboardData && e.clipboardData.getData('text');
-            if (!text) return;
-            e.preventDefault();
-            addReply(text);
-          }
-        }),
-        h('div', { className: 'ai-drop-actions' },
-          h('button', { type: 'button', className: 'import-conflict-btn', disabled: !draft.trim(), onClick: function () { addReply(draft); setDraft(''); } }, 'Add to queue'),
-          h('label', { className: 'import-conflict-btn ai-file-btn' }, 'Choose files',
-            h('input', {
-              type: 'file', multiple: true, accept: '.patch,.diff,.txt',
-              onChange: function (e) { addFiles(e.target.files); e.target.value = ''; }
-            }))))),
-    h('div', { className: 'ai-col' },
-      selected
-        ? [
-          h('div', { key: 'head', className: 'ai-in-head' },
-            h('span', { className: 'ai-in-title' }, selected.name),
-            h('span', { className: 'ai-hint' }, selected.files ? selected.files.length + ' file' + (selected.files.length === 1 ? '' : 's') : statusText(selected)),
-            h('span', { className: 'ai-spacer' }),
-            h('label', { className: 'ai-wrap-toggle' },
-              h('input', { type: 'checkbox', checked: !!_ref.wrap, onChange: function (e) { _ref.onWrapChange(e.target.checked); } }),
-              'Wrap lines')),
-          previewing ? renderPreview(selected) : h('div', { key: 'none', className: selected.status === 'error' ? 'ai-error' : 'ai-hint' }, selected.error || 'Checking...')
-        ]
-        : h('div', { className: 'ai-hint' }, 'Nothing queued yet.')));
-
-  var exportDisabled = exp.busy || selectedPaths.length === 0;
-  var footer = tab === 'export'
-    ? [
-        h('button', { key: 'edit', type: 'button', className: 'import-conflict-btn', 'aria-expanded': showPrompt, onClick: function () { setShowPrompt(!showPrompt); } }, 'Edit prompt'),
-        h('label', { key: 'split', className: 'ai-wrap-toggle' },
-          h('input', { type: 'checkbox', checked: split, onChange: function () { setSplit(!split); } }),
-          'Split into up to 3 files (.zip)'),
-        h('span', { key: 'sp', className: 'ai-spacer' }),
+      h('div', { className: 'ai-composer-actions' },
+        h('label', { className: 'import-conflict-btn import-conflict-btn-ghost ai-file-btn', title: 'Add a .patch file' },
+          h('i', { className: 'fas fa-paperclip', 'aria-hidden': 'true' }), 'Patch',
+          h('input', {
+            type: 'file', multiple: true, accept: '.patch,.diff,.txt',
+            onChange: function (e) { addFiles(e.target.files); e.target.value = ''; }
+          })),
+        h('span', { className: 'ai-hint ai-composer-hint' }, 'or drop / paste one'),
         h('button', {
-          key: 'copy', type: 'button', className: 'import-conflict-btn', disabled: exportDisabled || splits,
-          title: splits ? 'Split bundles download as a zip' : undefined, onClick: copyBundle
-        }, 'Copy to clipboard'),
-        h('button', {
-          key: 'download', type: 'button', className: 'import-conflict-btn import-conflict-btn-primary', disabled: exportDisabled, onClick: download
-        }, exp.busy ? 'Building...' : 'Download ' + (splits ? '.zip' : '.md'))
-      ]
-    : [
-        h('span', { key: 'res', className: result.error ? 'ai-error ai-footer-msg' : 'ai-result ai-footer-msg', role: 'status' }, result.text),
-        h('button', {
-          key: 'one', type: 'button', className: 'import-conflict-btn',
-          disabled: result.busy || !selected || selected.status !== 'ready' || !counts || counts.selected === 0,
-          onClick: function () { applyOne(selected.id); }
-        }, 'Apply this one'),
-        h('button', {
-          key: 'all', type: 'button', className: 'import-conflict-btn import-conflict-btn-primary', disabled: result.busy || readyCount === 0, onClick: applyAll
-        }, 'Apply all ready (' + readyCount + ')')
-      ];
+          type: 'button', className: 'ide-icon-btn ai-send', disabled: !draft.trim(), onClick: send, 'aria-label': 'Send', title: 'Send (Enter)'
+        }, h('i', { className: 'fas fa-paper-plane', 'aria-hidden': 'true' })))),
+    composerRect && h(window.Popover, {
+      className: 'ai-mention-pop', id: 'ai-mention-list', role: 'listbox', source: composerRef.current,
+      style: { left: composerRect.left, bottom: window.innerHeight - composerRect.top + 4, width: composerRect.width },
+      onDismiss: function () { setMention(null); }
+    }, mentionHits.map(function (hit, i) {
+      var dir = hit.path.split('/').slice(0, -1).join('/');
+      return h('button', {
+        key: hit.path, id: 'ai-mention-' + i, type: 'button', role: 'option', tabIndex: -1, 'aria-selected': i === mention.active,
+        className: 'ai-mention-item' + (i === mention.active ? ' active' : ''),
+        onMouseDown: function (e) { e.preventDefault(); },
+        onClick: function () { pickMention(hit); }
+      }, h('i', { className: 'ai-ref-icon ' + aiFileIcon(hit.path), 'aria-hidden': 'true' }),
+        h('span', { className: 'ai-mention-name' }, hit.path.split('/').pop()), dir && h('span', { className: 'ai-note' }, dir));
+    })));
 
-  var tabButton = function (id, label) {
-    return h('button', {
-      type: 'button', role: 'tab', 'aria-selected': tab === id,
-      className: 'ai-tab' + (tab === id ? ' active' : ''), onClick: function () { setTab(id); }
-    }, label);
-  };
-
-  return h(window.ModalDialog, { className: 'schema-modal ai-modal', label: 'AI export and apply', onDismiss: onClose },
-    h('div', { className: 'schema-modal-header' },
-      h('div', { className: 'ai-tabs', role: 'tablist' }, tabButton('export', 'Export'), tabButton('apply', 'Apply diffs')),
+  return h('div', { className: 'ai-panel', onDragOver: onPanelDragOver, onDrop: onPanelDrop },
+    h('div', { className: 'ai-panel-header' },
+      h('span', { className: 'ide-git-panel-title' }, 'AI'),
+      h('span', { className: 'ai-hint ai-panel-sub' }, view === 'files' ? 'Files in the bundle'
+        : 'Thread' + (promptInfo && promptInfo.files ? ' · bundle of ' + promptInfo.files + ' files' : '')),
       h('span', { className: 'ai-spacer' }),
-      tab === 'apply' && h('label', { className: 'ai-wrap-toggle' },
-        h('input', {
-          type: 'checkbox', checked: prefs.aiAutoCloseAfterApply === true,
-          onChange: function (e) { var on = e.target.checked; setPrefs(function (p) { return Object.assign({}, p, { aiAutoCloseAfterApply: on }); }); }
-        }),
-        'Close after apply'),
-      h('button', { type: 'button', className: 'ai-x ai-close', 'aria-label': 'Close', onClick: onClose }, '×')),
-    h('div', { className: 'schema-modal-body' }, tab === 'export' ? exportPane : applyPane),
-    h('div', { className: 'import-conflict-actions ai-footer' }, footer)
-  );
+      h('button', {
+        type: 'button', className: 'ide-icon-btn', 'aria-pressed': view === 'files', 'aria-label': 'Files in the bundle', title: 'Files in the bundle',
+        onClick: function () { setView(view === 'files' ? 'thread' : 'files'); }
+      }, h('i', { className: 'fas fa-folder-tree', 'aria-hidden': 'true' })),
+      h('button', {
+        type: 'button', className: 'ide-icon-btn', disabled: !rounds.length && !queue.length, 'aria-label': 'New thread', title: 'New thread', onClick: newThread
+      }, h('i', { className: 'fas fa-plus', 'aria-hidden': 'true' })),
+      h('button', {
+        type: 'button', className: 'ide-icon-btn', 'aria-label': 'Close AI panel', title: 'Close', onClick: onClose
+      }, h('i', { className: 'fas fa-xmark', 'aria-hidden': 'true' }))),
+    view === 'files' ? filesView : threadView);
 };
 
-window.AiRoundTripModal = AiRoundTripModal;
+window.AiPanel = AiPanel;

@@ -185,6 +185,106 @@ module Mbeditor
       assert_response :unprocessable_content
     end
 
+    test "ai_queue keeps the round an entry arrived under, as a string only" do
+      entries = [{ name: "a", patch: "p", status: "ready", round: "r1" }, { name: "b", patch: "p", status: "ready", round: 7 }]
+      post "/mbeditor/ai_queue", params: { queue: entries }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      get "/mbeditor/ai_queue"
+      queue = JSON.parse(response.body)["queue"]
+      assert_equal "r1", queue[0]["round"]
+      refute queue[1].key?("round")
+    end
+
+    test "ai_thread is empty before a save, then round-trips only whitelisted fields and refs" do
+      get "/mbeditor/ai_thread"
+      assert_equal [], JSON.parse(response.body)["rounds"]
+
+      refs = [
+        { type: "lines", path: "app/a.rb", start: 18, end: 20, extra: 1 },
+        { type: "file", path: "docs/x.md" },
+        { type: "lines", path: "app/a.rb", start: "1", end: 2 },
+        { type: "element", path: "x" },
+        { type: "file", path: 3 }
+      ]
+      round = { id: "r1", task: "Rename it", refs: refs, createdAt: "2026-12-16T10:00:00Z", bundleName: "p.md", junk: "x" }
+      post "/mbeditor/ai_thread", params: { rounds: [round] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :success
+      get "/mbeditor/ai_thread"
+      expected = {
+        "id" => "r1", "task" => "Rename it", "createdAt" => "2026-12-16T10:00:00Z", "bundleName" => "p.md",
+        "refs" => [{ "type" => "lines", "path" => "app/a.rb", "start" => 18, "end" => 20 }, { "type" => "file", "path" => "docs/x.md" }]
+      }
+      assert_equal [expected], JSON.parse(response.body)["rounds"]
+      assert File.exist?(File.join(@workspace, "tmp", "mbeditor_ai_thread.json"))
+
+      post "/mbeditor/ai_thread", params: { rounds: [] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      get "/mbeditor/ai_thread"
+      assert_equal [], JSON.parse(response.body)["rounds"]
+    end
+
+    test "ai_thread keeps element refs with whitelisted, capped fields" do
+      ref = { type: "element", selector: "div.row > button.cancel", text: "x" * 200, template: "app/views/o/_row.html.erb",
+              onclick: "evil", components: [{ name: "CancelButton", path: "app/c.js", line: 3, bundle: "ux", extra: 1 },
+                                            { name: 5 }, { name: "Row", line: "9" }] }
+      post "/mbeditor/ai_thread", params: { rounds: [{ id: "r1", task: "t", refs: [ref, { type: "element", text: "no selector" }] }] },
+                                  as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :success
+
+      get "/mbeditor/ai_thread"
+      expected = {
+        "type" => "element", "selector" => "div.row > button.cancel", "text" => "x" * 80, "template" => "app/views/o/_row.html.erb",
+        "components" => [{ "name" => "CancelButton", "path" => "app/c.js", "bundle" => "ux", "line" => 3 }, { "name" => "Row" }]
+      }
+      assert_equal [expected], JSON.parse(response.body)["rounds"][0]["refs"]
+    end
+
+    test "component_sources maps names to their declaring file and react-manifest bundle" do
+      FileUtils.mkdir_p(File.join(@workspace, "app", "js"))
+      File.write(File.join(@workspace, "app", "js", "cancel.js"), "// c\nvar CancelButton = function () {};\n")
+
+      get "/mbeditor/component_sources", params: { names: %w[CancelButton Nope] }
+      assert_response :success
+      assert_equal({ "CancelButton" => { "path" => "app/js/cancel.js", "line" => 2 } }, JSON.parse(response.body))
+
+      maps = { symbol_to_bundle: { "CancelButton" => "ux_orders", "Nope" => "ux_x" } }
+      stub_react_manifest(-> { maps }) do
+        get "/mbeditor/component_sources", params: { names: %w[CancelButton Nope] }
+      end
+      assert_equal({ "CancelButton" => { "path" => "app/js/cancel.js", "line" => 2, "bundle" => "ux_orders" }, "Nope" => { "bundle" => "ux_x" } },
+                   JSON.parse(response.body))
+
+      stub_react_manifest(-> { raise "stale index" }) do
+        get "/mbeditor/component_sources", params: { names: %w[CancelButton] }
+      end
+      assert_response :success
+      assert_equal({ "CancelButton" => { "path" => "app/js/cancel.js", "line" => 2 } }, JSON.parse(response.body))
+    end
+
+    def stub_react_manifest(maps)
+      index = Module.new
+      index.define_singleton_method(:maps) { |_config| maps.call }
+      mod = Module.new
+      mod.const_set(:ComponentIndex, index)
+      mod.define_singleton_method(:configuration) { nil }
+      Object.const_set(:ReactManifest, mod)
+      yield
+    ensure
+      Object.send(:remove_const, :ReactManifest)
+    end
+
+    test "ai_thread rejects non-arrays, oversize payloads and a missing client header" do
+      post "/mbeditor/ai_thread", params: { rounds: "nope" }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :unprocessable_content
+      post "/mbeditor/ai_thread", params: { rounds: ["s"] }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :unprocessable_content
+
+      big = [{ id: "r", task: "x" * ((1024 * 1024) + 1), refs: [] }]
+      post "/mbeditor/ai_thread", params: { rounds: big }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :content_too_large
+
+      post "/mbeditor/ai_thread", params: { rounds: [] }, as: :json
+      assert_response :forbidden
+    end
+
     test "saving the ai_queue needs the client header" do
       post "/mbeditor/ai_queue", params: { queue: [] }, as: :json
 

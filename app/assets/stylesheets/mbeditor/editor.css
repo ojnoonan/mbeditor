@@ -1,6 +1,17 @@
 /* ── Mini Browser Editor Global Styles ──────────────────── */
 *, *::before, *::after { box-sizing: border-box; }
 
+/* Shared chrome tokens. Colours stay per-theme in themes.css; these are the
+   theme-independent ones (VS Code's font stacks, its 4px/6px radii) plus the
+   one focus colour every ring and focused box reads. */
+:root {
+  --ide-ui-font: -apple-system, BlinkMacSystemFont, 'Segoe WPC', 'Segoe UI', system-ui, Ubuntu, 'Droid Sans', sans-serif;
+  --ide-mono-font: ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  --ide-radius-sm: 4px;
+  --ide-radius: 6px;
+  --ide-focus-ring: var(--ide-accent-fg);
+}
+
 /* Suppress all focus outlines / coloured glows inside the IDE shell, except
    a keyboard-only ring on interactive elements (not Monaco's own DOM, which
    draws its own focus treatment). */
@@ -11,7 +22,7 @@
 }
 
 #mbeditor-root :is(button, [role="button"], [tabindex], input, select, textarea, a, .tab-item, .ide-activity-btn, .tree-item):focus-visible {
-  outline: 1px solid var(--ide-accent-fg) !important;
+  outline: 1px solid var(--ide-focus-ring) !important;
   outline-offset: -1px;
 }
 
@@ -114,7 +125,7 @@ html, body, #mbeditor-root {
   overflow: hidden;
   background: var(--ide-bg);
   color: var(--ide-text);
-  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--ide-ui-font);
   font-size: 13px;
 }
 
@@ -548,13 +559,13 @@ html, body, #mbeditor-root {
   width: 24px;
   height: 24px;
   margin: 0 4px;
-  border-radius: 4px;
-  color: #888;
+  border-radius: var(--ide-radius-sm);
+  color: var(--ide-text-muted);
   cursor: pointer;
   flex: 0 0 auto;
   align-self: center;
 }
-.tab-new-file-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
+.tab-new-file-btn:hover { color: var(--ide-text); background: var(--ide-hover-bg); }
 
 /* Wrap (multi-row) tab layout */
 .tab-bar.tab-bar-wrap {
@@ -1752,24 +1763,29 @@ body.mbeditor-migration-pending .ide-statusbar {
   border-top: 1px solid var(--ide-border, #3c3c3c);
   flex-shrink: 0;
 }
+/* The app's one button family: secondary (this), -primary (the accent fill,
+   one per surface), -ghost (no fill until hovered, for toolbars and rows). */
 .import-conflict-btn {
-  background: var(--ide-input-bg, #3c3c3c);
-  color: var(--ide-text, #d4d4d4);
-  border: 1px solid var(--ide-border, #3c3c3c);
-  border-radius: 3px;
+  background: var(--ide-input-bg);
+  color: var(--ide-text);
+  border: 1px solid var(--ide-border);
+  border-radius: var(--ide-radius-sm);
   padding: 5px 12px;
   font-size: 12px;
   cursor: pointer;
 }
 .import-conflict-btn:hover { background: var(--ide-hover-bg, #4a4a4a); }
 .import-conflict-btn:disabled { opacity: 0.45; cursor: default; }
-.import-conflict-btn-danger { border-color: var(--ide-error, #f48771); color: var(--ide-error, #f48771); }
+.import-conflict-btn-danger { border-color: var(--ide-danger); color: var(--ide-danger); }
 .import-conflict-btn-primary {
-  background: var(--ide-accent, #0e639c);
-  border-color: var(--ide-accent, #0e639c);
-  color: #fff;
+  background: var(--ide-accent);
+  border-color: var(--ide-accent);
+  color: var(--ide-on-accent);
 }
-.import-conflict-btn-primary:hover:not(:disabled) { background: var(--ide-accent-hover, #1177bb); }
+.import-conflict-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ide-accent) 85%, var(--ide-on-accent)); }
+.import-conflict-btn-ghost { background: transparent; border-color: transparent; }
+.import-conflict-btn-ghost:hover:not(:disabled) { background: var(--ide-hover-bg); }
+.import-conflict-btn-ghost:disabled:hover { background: transparent; }
 
 /* Upload dialog — the pointed-at half of drag-and-drop import */
 .import-dialog { min-width: 460px; max-width: 620px; }
@@ -2107,11 +2123,11 @@ body.mbeditor-migration-pending .ide-statusbar {
 }
 
 .ide-git-panel-title {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--ide-accent-fg);
+  color: var(--ide-text-dim);
 }
 
 .ide-git-panel-branch {
@@ -2540,7 +2556,7 @@ body.mbeditor-migration-pending .ide-statusbar {
   height: 24px;
   background: transparent;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--ide-radius-sm);
   color: var(--ide-text-muted);
   display: inline-flex;
   align-items: center;
@@ -2551,12 +2567,14 @@ body.mbeditor-migration-pending .ide-statusbar {
   flex-shrink: 0;
 }
 
-.ide-icon-btn:hover {
+.ide-icon-btn:hover:not(:disabled) {
   background: var(--ide-hover-bg);
   color: var(--ide-text);
 }
+.ide-icon-btn:disabled { opacity: 0.4; cursor: default; }
 
-.ide-icon-btn.active {
+.ide-icon-btn.active,
+.ide-icon-btn[aria-pressed="true"] {
   color: var(--ide-accent-fg);
 }
 
@@ -3570,15 +3588,15 @@ button:not(.pico-btn) { margin-bottom: 0; }
   padding: 4px 10px;
   border-bottom: 1px solid var(--ide-border, #333);
   font-size: 12px;
-  color: var(--ide-fg-muted, #ccc);
+  color: var(--ide-text-muted);
 }
 .ide-log-title { font-weight: 600; }
 .ide-log-filter {
   margin-left: auto;
   background: var(--ide-input-bg, #2d2d2d);
-  color: var(--ide-fg, #eee);
-  border: 1px solid var(--ide-border, #333);
-  border-radius: 3px;
+  color: var(--ide-text);
+  border: 1px solid var(--ide-border);
+  border-radius: var(--ide-radius-sm);
   padding: 2px 6px;
   font-size: 12px;
   width: 180px;
@@ -3587,11 +3605,12 @@ button:not(.pico-btn) { margin-bottom: 0; }
 .ide-log-btn {
   background: transparent;
   border: none;
-  color: var(--ide-fg-muted, #ccc);
+  border-radius: var(--ide-radius-sm);
+  color: var(--ide-text-muted);
   cursor: pointer;
   padding: 2px 6px;
 }
-.ide-log-btn:hover { color: var(--ide-fg, #fff); }
+.ide-log-btn:hover { color: var(--ide-text); background: var(--ide-hover-bg); }
 .ide-log-body {
   flex: 1;
   overflow: auto;
@@ -3602,7 +3621,7 @@ button:not(.pico-btn) { margin-bottom: 0; }
   white-space: pre-wrap;
   word-break: break-word;
 }
-.ide-log-line { color: var(--ide-fg, #d4d4d4); }
+.ide-log-line { color: var(--ide-text, #d4d4d4); }
 
 /* Rails log colouring — see classifyLogLine in LogPanel.js for what matches
    what, and the --ide-log-* block in themes.css for the palette. Deliberately
@@ -3694,13 +3713,14 @@ button:not(.pico-btn) { margin-bottom: 0; }
 .ide-problems-btn {
   background: transparent;
   border: none;
-  color: var(--ide-text-muted, #ccc);
+  border-radius: var(--ide-radius-sm);
+  color: var(--ide-text-muted);
   cursor: pointer;
   padding: 2px 6px;
 }
-.ide-problems-btn:hover { color: var(--ide-text, #fff); }
+.ide-problems-btn:hover { color: var(--ide-text); background: var(--ide-hover-bg); }
 .ide-problems-btn:disabled { opacity: 0.4; cursor: default; }
-.ide-problems-btn:disabled:hover { color: var(--ide-text-muted, #ccc); }
+.ide-problems-btn:disabled:hover { color: var(--ide-text-muted); background: transparent; }
 .ide-problems-actions { display: flex; gap: 2px; }
 .ide-problems-actions .ide-icon-btn,
 .ide-problems-header > .ide-icon-btn { min-width: 22px; width: 22px; height: 22px; font-size: 13px; }
@@ -3830,6 +3850,9 @@ button:not(.pico-btn) { margin-bottom: 0; }
   font-size: 11px;
 }
 .ide-model-graph-warn { color: var(--ide-warning); }
+.ide-live-site-path { flex: 1; width: auto; }
+.ide-live-site-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+.ide-live-site .ide-model-graph-btn[aria-pressed="true"] { color: var(--ide-accent, #3794ff); }
 /* One `margin-left: auto` on the group, not on each button — putting it on
    every button pushes each one to the far right independently and strands them
    at opposite ends of the toolbar. */
@@ -3853,18 +3876,19 @@ button:not(.pico-btn) { margin-bottom: 0; }
   background: var(--ide-input-bg, #3c3c3c);
   border: 1px solid var(--ide-border, #3c3c3c);
   border-radius: 3px;
-  color: var(--ide-fg, #d4d4d4);
+  color: var(--ide-text, #d4d4d4);
   font-size: 11px;
 }
 .ide-model-graph-search:focus { outline: none; border-color: var(--ide-accent, #3794ff); }
 .ide-model-graph-btn {
   background: none;
   border: none;
+  border-radius: var(--ide-radius-sm);
   color: inherit;
   cursor: pointer;
   padding: 2px 6px;
 }
-.ide-model-graph-btn:hover { color: var(--ide-fg, #d4d4d4); }
+.ide-model-graph-btn:hover { color: var(--ide-text); background: var(--ide-hover-bg); }
 /* The SVG fills the pane; panning and zooming happen on an inner <g>, so
    there is no scroll container to fight with the drag. */
 .ide-model-graph-svg {
@@ -3893,14 +3917,14 @@ button:not(.pico-btn) { margin-bottom: 0; }
 /* The model the search just centred on — findable once it gets there. */
 .mg-focused .mg-box { stroke: var(--ide-accent, #3794ff); stroke-width: 2; }
 .mg-name {
-  fill: var(--ide-fg, #d4d4d4);
+  fill: var(--ide-text, #d4d4d4);
   font-size: 12px;
   font-weight: 600;
   font-family: var(--ide-mono, monospace);
 }
 .mg-table { fill: var(--ide-text-muted, #858585); font-size: 9px; }
 .mg-field {
-  fill: var(--ide-fg, #d4d4d4);
+  fill: var(--ide-text, #d4d4d4);
   font-size: 10px;
   font-family: var(--ide-mono, monospace);
 }
@@ -3934,7 +3958,7 @@ button:not(.pico-btn) { margin-bottom: 0; }
   font-size: 11px;
   line-height: 1.45;
 }
-.mg-tooltip-title { color: var(--ide-fg, #d4d4d4); font-weight: 600; }
+.mg-tooltip-title { color: var(--ide-text, #d4d4d4); font-weight: 600; }
 .mg-tooltip-macro { color: var(--ide-accent, #3794ff); font-family: var(--ide-mono, monospace); }
 .mg-tooltip-meta { color: var(--ide-text-muted, #858585); }
 .mg-arrow-head { fill: var(--ide-text-muted, #858585); }
@@ -3978,12 +4002,12 @@ button:not(.pico-btn) { margin-bottom: 0; }
 /* Cluster areas — a connected part of the schema, drawn behind its models so
    the grouping is visible rather than implied by proximity alone. */
 .mg-region-box {
-  fill: color-mix(in srgb, var(--ide-fg, #d4d4d4) 4%, transparent);
-  stroke: color-mix(in srgb, var(--ide-fg, #d4d4d4) 12%, transparent);
+  fill: color-mix(in srgb, var(--ide-text, #d4d4d4) 4%, transparent);
+  stroke: color-mix(in srgb, var(--ide-text, #d4d4d4) 12%, transparent);
   stroke-width: 1;
 }
 .mg-region-label {
-  fill: color-mix(in srgb, var(--ide-fg, #d4d4d4) 45%, transparent);
+  fill: color-mix(in srgb, var(--ide-text, #d4d4d4) 45%, transparent);
   font-size: 11px;
   font-weight: 500;
   pointer-events: none;
@@ -4035,16 +4059,15 @@ button:not(.pico-btn) { margin-bottom: 0; }
 .mg-open-btn { cursor: pointer; }
 .mg-open-btn-bg { fill: transparent; }
 .mg-open-btn-bar { fill: var(--ide-text-muted, #858585); }
-.mg-open-btn:hover .mg-open-btn-bg { fill: color-mix(in srgb, var(--ide-fg, #d4d4d4) 16%, transparent); }
-.mg-open-btn:hover .mg-open-btn-bar { fill: var(--ide-fg, #d4d4d4); }
+.mg-open-btn:hover .mg-open-btn-bg { fill: color-mix(in srgb, var(--ide-text, #d4d4d4) 16%, transparent); }
+.mg-open-btn:hover .mg-open-btn-bar { fill: var(--ide-text, #d4d4d4); }
 .mg-node { cursor: zoom-in; }
 
-/* Pico paints a magnifier as a background-image on every [type=search], at the
-   left of the field, and our 8px padding put the text straight on top of it.
-   Its selector is input:not([type=checkbox],...)[type=search] — specificity
-   (0,2,1) — so a plain .class rule (0,1,0) loses and the icon stayed. Matching
-   that specificity, and loading later, is what actually removes it. */
-input.ide-model-graph-search[type="search"] {
+/* Pico paints a magnifier as a background-image on every [type=search] and
+   pads for it, so our own padding put the text on top of the icon. Its rule is
+   input:not(...)[type=search] (0,2,1); the id makes this win for every search
+   field in the editor rather than one class at a time. */
+#mbeditor-root input[type="search"] {
   background-image: none;
   padding-inline-start: 8px;
 }
@@ -4148,15 +4171,102 @@ input.ide-model-graph-search[type="search"] {
 .paste-place-row select { flex: 1; min-width: 0; color: var(--ide-text, #d4d4d4); background: var(--ide-input-bg, #3c3c3c); border: 1px solid var(--ide-border, #3c3c3c); }
 .paste-place-diff { height: 260px; margin-top: 8px; border: 1px solid var(--ide-border, #3c3c3c); }
 
-/* AI round trip modal — reuses the schema-modal shell */
-.ai-modal { width: 80vw; height: 80vh; max-width: none; max-height: none; min-width: 0; overflow: hidden; }
-.ai-modal .schema-modal-body { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.ai-tabs { display: flex; gap: 4px; }
-.ai-tab {
-  background: none; border: 0; border-bottom: 2px solid transparent;
-  color: var(--ide-text-muted, #999); font-size: 13px; padding: 2px 10px; cursor: pointer;
+/* AI panel: docked on the right like the git panel, a chat thread over a composer */
+.ide-ai-right-panel {
+  width: min(430px, 40vw); min-width: 280px; flex-shrink: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--ide-panel-bg); border-left: 1px solid var(--ide-border, #3c3c3c);
 }
-.ai-tab.active { color: var(--ide-text, #ccc); border-bottom-color: var(--ide-accent, #0e639c); }
+.statusbar-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--ide-accent-text) 15%, transparent); }
+/* AI panel, laid out like VS Code's chat: replies are plain text on the panel,
+   the user's message is a neutral right-aligned block with its context pills
+   above it, and the input is one box holding pills, text and a toolbar. */
+.ai-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; font-size: 13px; line-height: 1.45; color: var(--ide-text); }
+.ai-panel-header { display: flex; align-items: center; gap: 2px; height: 35px; padding: 0 6px 0 12px; flex: none; border-bottom: 1px solid var(--ide-border); }
+.ai-panel-header .ide-git-panel-title { margin-right: 6px; }
+.ai-panel-sub { margin: 0; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-thread { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+.ai-thread-empty { margin: auto 16px; text-align: center; font-size: 12px; }
+.ai-bubble { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ai-bubble .ai-hint { margin: 0; }
+.ai-turn-user { align-self: flex-end; max-width: 85%; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-top: 8px; }
+.ai-turn-user:first-child { margin-top: 0; }
+.ai-turn-user .ai-refs { justify-content: flex-end; }
+.ai-bubble-user { padding: 6px 10px; border-radius: var(--ide-radius); background: color-mix(in srgb, var(--ide-text) 9%, transparent); }
+[data-theme^="hc-"] .ai-bubble-user { border: 1px solid var(--ide-border); }
+.ai-bubble-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-bubble-reply { align-self: stretch; }
+.ai-reply-text { margin: 0; }
+.ai-reply-note { color: var(--ide-text-muted); }
+.ai-bundle { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border: 1px solid var(--ide-border); border-radius: var(--ide-radius); }
+.ai-bundle-icon { flex: none; width: 16px; text-align: center; font-size: 14px; color: var(--ide-text-muted); }
+.ai-message-wrap { position: relative; }
+.ai-message {
+  margin: 0; padding: 8px 34px 8px 10px; border-radius: var(--ide-radius); border: 1px solid var(--ide-border);
+  background: var(--ide-panel-bg-alt); color: var(--ide-text);
+  font: 12px/1.5 var(--ide-mono-font); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto;
+}
+.ai-copy-btn { position: absolute; top: 4px; right: 4px; }
+.ai-reply-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ai-panel .import-conflict-btn {
+  margin: 0; width: auto; padding: 2px 8px; font-size: 12px; line-height: 18px;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none;
+}
+.ai-panel .import-conflict-btn i { font-size: 11px; }
+.ai-refs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ai-ref {
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: var(--ide-radius-sm); max-width: 100%;
+  font-size: 12px; white-space: nowrap; color: var(--ide-text);
+  border: 1px solid var(--ide-border); background: var(--ide-panel-bg-alt);
+}
+.ai-ref-icon { flex: none; width: 14px; text-align: center; font-size: 11px; color: var(--ide-text-muted); }
+.ai-ref-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ai-ref-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 0 -3px 0 0; padding: 0;
+  border: 0; border-radius: 3px; background: transparent; color: var(--ide-text-muted); font-size: 10px; cursor: pointer;
+}
+.ai-ref-x:hover { background: var(--ide-hover-bg); color: var(--ide-text); }
+.ai-patch { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ai-patch-head { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 4px 2px 8px; border-radius: var(--ide-radius); }
+.ai-patch-head:hover { background: var(--ide-hover-bg); }
+.ai-patch-icon { flex: none; width: 16px; text-align: center; font-size: 13px; color: var(--ide-text-muted); }
+.ai-patch-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ai-patch.ai-card-skipped { opacity: 0.6; }
+.ai-status-line { display: flex; align-items: center; gap: 8px; padding: 4px 14px; font-size: 12px; }
+.ai-status-line .ai-footer-msg { margin: 0; }
+.ai-composer {
+  margin: 4px 12px 12px; padding: 6px 6px 4px 8px; display: flex; flex-direction: column; gap: 6px; flex: none;
+  border: 1px solid var(--ide-border-input); border-radius: var(--ide-radius); background: var(--ide-input-bg);
+}
+.ai-composer:focus-within { border-color: var(--ide-focus-ring); }
+.ai-composer textarea {
+  width: 100%; box-sizing: border-box; resize: none; border: 0; outline: none; background: transparent; margin: 0; padding: 0 2px;
+  color: var(--ide-text); font: 13px/1.45 var(--ide-ui-font);
+}
+.ai-composer textarea::placeholder { color: var(--ide-text-muted); opacity: 1; }
+/* The box draws the focus ring, so the textarea inside it does not. */
+#mbeditor-root .ai-composer textarea:focus-visible { outline: none !important; }
+.ai-composer-summary {
+  display: flex; align-items: center; gap: 8px; padding: 0 0 4px 2px; margin-right: -2px;
+  border-bottom: 1px solid var(--ide-border); font-size: 12px; color: var(--ide-text-muted);
+}
+.ai-composer-actions { display: flex; align-items: center; gap: 4px; margin-left: -4px; }
+.ai-composer-hint { flex: 1; min-width: 0; margin: 0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-send:not(:disabled) { color: var(--ide-accent-fg); }
+.ai-send:disabled { opacity: 0.4; cursor: default; }
+.ai-mention-pop {
+  position: fixed; max-height: 260px; overflow-y: auto; padding: 4px; box-sizing: border-box;
+  color: var(--ide-text); background: var(--ide-panel-bg); border: 1px solid var(--ide-border); border-radius: var(--ide-radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
+}
+.ai-mention-item {
+  display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; text-align: left; padding: 0 6px; border: 0; border-radius: var(--ide-radius-sm);
+  background: none; color: inherit; cursor: pointer; font-size: 13px; white-space: nowrap; margin: 0;
+}
+.ai-mention-item.active, .ai-mention-item:hover { background: var(--ide-hover-bg); }
+.ai-mention-item.active { background: var(--ide-active-bg); }
+.ai-mention-name { flex: none; }
+.ai-mention-item .ai-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.ai-files-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .ai-pane { padding: 12px 16px; font-size: 12px; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
 .ai-hint { margin: 0 0 8px; color: var(--ide-text-muted, #999); }
 .ai-prompt-text { width: 100%; box-sizing: border-box; flex: none; max-height: 160px; font-size: 12px; margin: 8px 0 0; }
@@ -4165,47 +4275,41 @@ input.ide-model-graph-search[type="search"] {
 .ai-related .ai-dir-list { padding-left: 0; max-height: 30vh; overflow-y: auto; }
 .ai-dir-row { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
 .ai-dir-toggle { width: 16px; background: none; border: 0; color: inherit; cursor: pointer; padding: 0; font-size: 9px; }
-.ai-error { margin-top: 8px; color: var(--ide-error, #f48771); white-space: pre-wrap; font-family: inherit; }
+.ai-error { margin-top: 8px; color: var(--ide-danger); white-space: pre-wrap; font-family: inherit; }
 .ai-result { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
 .ai-status { font-weight: 600; text-transform: uppercase; font-size: 10px; margin-right: 4px; }
-.ai-status-created { color: #2ea043; }
-.ai-status-deleted { color: var(--ide-error, #f48771); }
-.ai-status-renamed { color: var(--ide-accent, #0e639c); }
+.ai-status-created { color: var(--ide-success); }
+.ai-status-deleted { color: var(--ide-danger); }
+.ai-status-renamed { color: var(--ide-accent-fg); }
 .ai-status-modified { color: var(--ide-text-muted, #999); }
-.ai-diff {
-  margin-top: 8px; flex: 1; min-height: 0; overflow: auto;
-  border: 1px solid var(--ide-border, #3c3c3c);
-  font-family: var(--ide-mono-font, monospace); font-size: 12px;
-}
-.ai-diff-line { white-space: pre; min-height: 1.4em; line-height: 1.4; padding: 0 6px; }
-.ai-diff-wrap .ai-diff-line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-wrap-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.ai-diff-add { background: rgba(46, 160, 67, 0.12); }
-.ai-diff-del { background: rgba(248, 81, 73, 0.12); }
-.ai-diff-hunk { color: var(--ide-accent, #4a8fd6); opacity: 0.85; }
-.ai-diff-meta { color: var(--ide-text-dim, #bbb); }
-.ai-diff-file { font-weight: 600; }
-.ai-diff-off { opacity: 0.4; }
-.ai-diff-prefix { display: inline-block; width: 1ch; margin-right: 1ch; user-select: none; }
-.ai-file-row {
-  display: flex; align-items: center; gap: 6px; padding: 3px 6px; cursor: pointer;
-  background: var(--ide-hover-bg, rgba(128, 128, 128, 0.15)); border-top: 1px solid var(--ide-border, #3c3c3c);
-}
-.ai-hunk-row { display: flex; align-items: center; gap: 6px; }
 
+/* PatchReviewView: reuses the combined-diff chrome (.cdiff-*) */
+.prv .combined-diff-toolbar > * { white-space: nowrap; }
+.prv-search { flex: 1; width: auto; min-width: 120px; max-width: 320px; margin: 0; padding: 2px 8px; font-size: 12px; }
+.prv-file-bar input, .prv-hunk-head input { margin: 0; }
+.prv-file-bar { display: flex; width: 100%; box-sizing: border-box; margin: 0; cursor: default; }
+.prv-counts { margin-left: auto; color: var(--ide-text-muted); font-size: 11px; }
+.prv-file-body { content-visibility: auto; contain-intrinsic-size: auto 400px; overflow-x: auto; }
+.prv-off .prv-hunk, .prv-hunk.prv-off { opacity: 0.4; }
+.prv-hunk-head { display: flex; align-items: center; gap: 8px; }
+.prv-line { display: flex; }
+.prv-no { flex: none; width: 5ch; text-align: right; padding-right: 1ch; color: var(--ide-text-dim); user-select: none; }
+.prv-code { flex: 1; min-width: 0; }
+.prv-wrap .prv-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prv-hit { background: var(--ide-warning, #d7ba7d); color: var(--ide-bg, #000); border-radius: 2px; }
+.prv-hit.prv-cur { outline: 2px solid var(--ide-accent); }
 .ai-spacer { flex: 1; }
-.ai-footer { align-items: center; }
 .ai-footer-msg { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-x { background: none; border: 0; color: var(--ide-text-muted, #999); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
-.ai-x:hover { color: var(--ide-text, #ccc); }
-.ai-close { width: 32px; height: 32px; font-size: 18px; }
-.ai-link { background: none; border: 0; color: var(--ide-accent, #4a8fd6); cursor: pointer; font-size: 12px; padding: 0; }
+.ai-x { background: none; border: 0; border-radius: var(--ide-radius-sm); color: var(--ide-text-muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
+.ai-x:hover { background: var(--ide-hover-bg); color: var(--ide-text); }
+.ai-link { background: none; border: 0; color: var(--ide-accent-fg); cursor: pointer; font-size: 12px; padding: 0; }
 .ai-link:disabled { opacity: 0.4; cursor: default; }
-.ai-note { color: var(--ide-text-muted, #999); font-family: var(--ide-ui-font, inherit); }
+.ai-note { color: var(--ide-text-muted); font-family: var(--ide-ui-font); }
 .ai-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--ide-border, #3c3c3c); }
 .ai-chips .ai-hint { margin: 0 4px 0 0; }
 .ai-chip {
-  height: 28px; padding: 0 12px; border-radius: 14px; font-size: 12px; cursor: pointer;
+  height: 24px; padding: 0 10px; border-radius: var(--ide-radius-sm); font-size: 12px; cursor: pointer;
   border: 1px solid var(--ide-border, #3c3c3c); background: var(--ide-input-bg, #2d2d30); color: var(--ide-text, #d4d4d4);
 }
 .ai-chip:hover:not(:disabled) { border-color: var(--ide-accent, #0e639c); }
@@ -4217,52 +4321,39 @@ input.ide-model-graph-search[type="search"] {
   color: var(--ide-text, #d4d4d4); background: var(--ide-panel-bg, var(--ide-bg, #252526)); border: 1px solid var(--ide-border, #3c3c3c); border-radius: 6px;
 }
 .ai-model-pop input[type=text] { width: 100%; box-sizing: border-box; }
-.ai-columns { display: flex; flex: 1; min-height: 0; margin-top: 12px; border: 1px solid var(--ide-border, #3c3c3c); border-radius: 4px; }
+.ai-columns { display: flex; flex-direction: column; flex: none; margin-top: 12px; border: 1px solid var(--ide-border, #3c3c3c); border-radius: 4px; }
 .ai-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 10px 14px; }
-.ai-tree-col { flex: none; width: 40%; border-right: 1px solid var(--ide-border, #3c3c3c); }
+.ai-tree-col { flex: none; border-bottom: 1px solid var(--ide-border, #3c3c3c); }
 .ai-field { display: flex; flex-direction: column; gap: 4px; color: var(--ide-text-muted, #999); font-size: 11px; }
 .ai-field input { height: 28px; box-sizing: border-box; font-size: 12px; }
-.ai-tree { flex: 1; min-height: 0; overflow-y: auto; padding-left: 0; margin: 8px 0 0; }
+.ai-tree { max-height: 40vh; overflow-y: auto; padding-left: 0; margin: 8px 0 0; }
 .ai-tree-foot { margin: 8px 0 0; }
-.ai-tree-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ide-mono-font, monospace); }
+.ai-tree-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-count { color: var(--ide-text-muted, #999); font-size: 11px; white-space: nowrap; }
 .ai-in-head { display: flex; align-items: baseline; gap: 10px; padding-bottom: 8px; }
 .ai-in-head .ai-hint { margin: 0; }
 .ai-in-title { font-weight: 600; font-size: 14px; color: var(--ide-text, #ccc); }
 .ai-groups { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
 .ai-group-head { display: flex; align-items: center; }
-.ai-queue .ai-group-title { flex: none; }
-.ai-queue-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .ai-group-title { flex: 1; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ide-text-muted, #999); }
-.ai-path-row { display: flex; align-items: center; gap: 8px; line-height: 24px; font-family: var(--ide-mono-font, monospace); }
+.ai-path-row { display: flex; align-items: center; gap: 8px; line-height: 24px; }
 .ai-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-more { background: none; border: 0; padding: 0; cursor: pointer; font-size: 12px; color: var(--ide-text-muted, #999); }
 .ai-name { padding-top: 10px; border-top: 1px solid var(--ide-border, #3c3c3c); display: flex; flex-direction: column; gap: 6px; }
 .ai-name .ai-hint { margin: 0; }
 .ai-name input { font-family: var(--ide-mono-font, monospace); }
-.ai-apply { flex-direction: row; gap: 0; padding: 0; overflow: hidden; }
-.ai-queue { flex: none; width: 340px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 14px; overflow: hidden; border-right: 1px solid var(--ide-border, #3c3c3c); }
-.ai-card { margin: 0; flex: none; text-align: left; border: 1px solid var(--ide-border, #3c3c3c); border-radius: 6px; padding: 8px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
-.ai-card-on { border-color: var(--ide-accent, #0e639c); background: var(--ide-hover-bg, rgba(128, 128, 128, 0.15)); }
-.ai-card-head { display: flex; align-items: center; gap: 8px; }
-.ai-card-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ide-mono-font, monospace); font-weight: 500; }
-.ai-card-status { font-size: 11px; color: var(--ide-text-muted, #999); white-space: nowrap; }
-.ai-card-applied .ai-card-status { color: #2ea043; }
-.ai-card-conflict .ai-card-status, .ai-card-error .ai-card-status { color: var(--ide-error, #f48771); }
-.ai-card-sub { font-size: 12px; color: var(--ide-text-muted, #999); }
-.ai-card-err { color: var(--ide-error, #f48771); }
-.ai-card-links { display: flex; gap: 12px; }
-.ai-drop { border: 1px dashed var(--ide-border, #4a4a4a); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 8px; flex: none; }
-.ai-drop textarea {
-  width: 100%; box-sizing: border-box; resize: none; font-family: var(--ide-mono-font, monospace); font-size: 12px;
-  color: var(--ide-text, #d4d4d4); background: var(--ide-input-bg, #3c3c3c); border: 1px solid var(--ide-border, #3c3c3c);
-}
-.ai-drop-actions { display: flex; gap: 8px; }
-.ai-file-btn { cursor: pointer; }
-.ai-file-btn input { display: none; }
+.ai-card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-card-status { font-size: 11px; line-height: 1.4; color: var(--ide-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-card-applied .ai-card-status { color: var(--ide-success); }
+.ai-card-conflict .ai-card-status, .ai-card-error .ai-card-status { color: var(--ide-danger); }
+.ai-card-sub { font-size: 12px; color: var(--ide-text-muted); padding-left: 30px; }
+.ai-card-err { color: var(--ide-danger); }
+.ai-card-links { display: flex; gap: 12px; padding-left: 30px; }
+.ai-file-btn { cursor: pointer; position: relative; }
+.ai-file-btn:focus-within { outline: 1px solid var(--ide-focus-ring); outline-offset: -1px; }
+/* Hidden but still tabbable, so the label is reachable from the keyboard. */
+.ai-file-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .ai-diff-skipped { opacity: 0.55; }
-.ai-apply .ai-col { padding: 12px 20px; }
-.ai-apply .ai-diff { margin-top: 0; }
 
 /* Scroll viewport for window.VirtualRows. */
 .virtual-rows {

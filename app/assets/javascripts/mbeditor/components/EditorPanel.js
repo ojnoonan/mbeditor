@@ -807,6 +807,25 @@ var EditorPanel = function EditorPanel(_ref) {
       run: function() { EditorStore.setState({ isPastePlaceVisible: true }); }
     });
 
+    // Cmd/Ctrl+L: the selected lines (the cursor's line when nothing is
+    // selected) become a reference in the AI panel's next message. A selection
+    // ending at column 1 of a line does not take that line.
+    var addToAiDisposable = editor.addAction({
+      id: 'mbeditor.addToAiMessage',
+      label: 'Add to AI message',
+      contextMenuGroupId: 'navigation',
+      contextMenuOrder: 1.8,
+      keybindings: [window.monaco.KeyMod.CtrlCmd | window.monaco.KeyCode.KeyL],
+      run: function(ed) {
+        var model = ed.getModel();
+        var sel = ed.getSelection();
+        var path = model && model._mbeditorPath;
+        if (!sel || !path || path.indexOf('://') >= 0 || !window.MbeditorAiAddRef) return;
+        var end = sel.endLineNumber > sel.startLineNumber && sel.endColumn === 1 ? sel.endLineNumber - 1 : sel.endLineNumber;
+        window.MbeditorAiAddRef({ type: 'lines', path: path, start: sel.startLineNumber, end: end });
+      }
+    });
+
     // No custom "Format Document" action: Ruby now has a real formatting
     // provider, so Monaco contributes that context-menu entry itself, and a
     // second one of our own showed up as a duplicate. Languages with no
@@ -1155,6 +1174,7 @@ var EditorPanel = function EditorPanel(_ref) {
       if (formatActionDisposable) formatActionDisposable.dispose();
       runTestAtCursorDisposable.dispose();
       pastePlaceDisposable.dispose();
+      addToAiDisposable.dispose();
       columnSelectDisposable.dispose();
       contentDisposable.dispose();
       EditorStore.setState({ canUndo: false, canRedo: false });

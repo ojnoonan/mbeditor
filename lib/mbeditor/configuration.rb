@@ -13,7 +13,8 @@ module Mbeditor
                   :js_syntax_check, :babel_standalone_path, :js_scope_lint,
                   :ruby_lsp, :ruby_lsp_command, :ruby_lsp_timeout,
                   :exception_capture, :audit_log, :model_graph_max_models,
-                  :search_respect_gitignore, :ripgrep_command, :ai_bundle_exclude
+                  :search_respect_gitignore, :ripgrep_command, :ai_bundle_exclude,
+                  :annotate_views
 
     def initialize
       @allowed_environments = [:development]
@@ -113,6 +114,10 @@ module Mbeditor
       # Models drawn in the model graph before it reports itself truncated.
       # nil uses ModelGraphService::DEFAULT_MAX_MODELS.
       @model_graph_max_models = nil
+      # Turn on Rails' annotate_rendered_view_with_filenames in development, so
+      # the Live site picker can name the template an element came from. Adds
+      # <!-- BEGIN/END app/views/... --> comments to every HTML response.
+      @annotate_views = false
       @mount_path = nil # explicit URL prefix override; nil falls through to detection/"/mbeditor"
       @resilient_routing = true # serve /mbeditor from middleware so the editor survives a broken host routes.rb; false is the escape hatch
     end

@@ -111,6 +111,10 @@ module Mbeditor
 
       subscribe_to_exceptions if Rails.env.development? && cfg.exception_capture != false
 
+      if Rails.env.development? && cfg.annotate_views
+        ActiveSupport.on_load(:action_view) { ActionView::Base.annotate_rendered_view_with_filenames = true }
+      end
+
       if cfg.workspace_root.present? && !File.directory?(cfg.workspace_root.to_s)
         raise ArgumentError, "[mbeditor] config.workspace_root is set to '#{cfg.workspace_root}' but that path is not a directory"
       end

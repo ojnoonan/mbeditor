@@ -35,6 +35,10 @@ Mbeditor.configure do |config|
 
   # Surface related Rails files (views, helpers, custom JS) in the Rails panel.
   config.related_files_custom_paths = ['app/assets/javascripts']
+
+  # Live site picker: name the template a picked element came from
+  # (/live_fixture is the page to pick from).
+  config.annotate_views = true
 end
 
 # Override RedmineService#call in the dummy app to return fixture data so that
@@ -175,6 +179,13 @@ Rails.application.config.after_initialize do
 
   # ── Ensure .rubocop.yml exists ──────────────────────────────────────────────
   # Always written on boot so changes here take effect without clearing tmp/.
+  # Resolved by the Live site picker for the data-react-class mount on /live_fixture.
+  File.write(sample_workspace.join("app", "assets", "javascripts", "cancel_button.js"), <<~JS)
+    var CancelButton = function CancelButton(props) {
+      return React.createElement("button", { className: "cancel" }, props.label || "Cancel");
+    };
+  JS
+
   File.write(sample_workspace.join(".rubocop.yml"), <<~YAML)
     AllCops:
       NewCops: enable

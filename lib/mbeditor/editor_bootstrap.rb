@@ -176,23 +176,52 @@ module Mbeditor
                   window.monaco.editor.defineTheme(id, window.MBEDITOR_CUSTOM_THEMES[id]);
                 });
               }
-              // Whitespace marks default to a faint tint in every theme. Give
-              // each theme, built-in ones included, one mark colour: muted grey,
-              // or near-black/near-white for the "High-contrast whitespace"
-              // setting. It has to be a theme colour, not CSS: the SVG
-              // whitespace renderer bakes it in. inherit:true keeps the rest.
-              window.MBEDITOR_setWhitespaceContrast = function(high) {
+              // Every theme is re-defined here in one pass (inherit:true keeps the
+              // rest): whitespace mark colour, highlight defaults, user overrides.
+              // They have to be theme colours, not CSS: the SVG whitespace
+              // renderer bakes its colour in, and Monaco paints the rest itself.
+              // Monaco's own highlight defaults are grey and sit within 1.2:1 of
+              // each other, so each theme gets word/selection-highlight/find
+              // tints from its accent hue: [hue, word alpha, line highlight].
+              var HL = {
+                'vs-dark': ['#4fc1ff', '73'], 'vs': ['#0b6bcb', '80'],
+                'dracula': ['#bd93f9', '66', '#303242'], 'night-owl': ['#7fdbca', '66'],
+                'monokai': ['#a6e22e', '55'], 'nord': ['#88c0d0', '66'],
+                'github-dark': ['#79b8ff', '8c'], 'tomorrow-night': ['#81a2be', '66'],
+                'github-light': ['#0366d6', '80']
+              };
+              // Pickers are opaque, so word and find colours get a fixed alpha to
+              // stay translucent over the selection and text beneath.
+              window.MBEDITOR_applyThemeColors = function(prefs) {
                 if (!window.monaco) return;
+                prefs = prefs || {};
                 var wsLight = { 'vs': 1, 'hc-light': 1 };
                 var baseOf = function(id) { var t = window.MBEDITOR_CUSTOM_THEMES && window.MBEDITOR_CUSTOM_THEMES[id]; return t ? t.base : id; };
                 ['vs', 'vs-dark', 'hc-black', 'hc-light'].concat(Object.keys(window.MBEDITOR_CUSTOM_THEMES || {})).forEach(function(id) {
                   var def = Object.assign({ base: baseOf(id), inherit: true, rules: [] }, window.MBEDITOR_CUSTOM_THEMES && window.MBEDITOR_CUSTOM_THEMES[id]);
                   var light = wsLight[def.base];
-                  def.colors = Object.assign({}, def.colors, { 'editorWhitespace.foreground': high ? (light ? '#2b2f36' : '#e6e9ef') : (light ? '#a0a4ab' : '#6b717d') });
+                  var c = { 'editorWhitespace.foreground': prefs.whitespaceHighContrast === true ? (light ? '#2b2f36' : '#e6e9ef') : (light ? '#a0a4ab' : '#6b717d') };
+                  var h = HL[id];
+                  if (h) {
+                    var amber = light ? '#e8a200' : '#ffb454';
+                    c['editor.wordHighlightBackground'] = h[0] + h[1];
+                    c['editor.wordHighlightStrongBackground'] = h[0] + h[1];
+                    c['editor.selectionHighlightBackground'] = h[0] + '38';
+                    c['editor.findMatchHighlightBackground'] = amber + '80';
+                    if (h[2]) c['editor.lineHighlightBackground'] = h[2];
+                  }
+                  if (prefs.lineHighlightColor) c['editor.lineHighlightBackground'] = prefs.lineHighlightColor;
+                  if (prefs.selectionColor) c['editor.selectionBackground'] = prefs.selectionColor;
+                  if (prefs.wordHighlightColor) {
+                    c['editor.wordHighlightBackground'] = prefs.wordHighlightColor + '80';
+                    c['editor.wordHighlightStrongBackground'] = prefs.wordHighlightColor + '80';
+                  }
+                  if (prefs.findMatchColor) c['editor.findMatchHighlightBackground'] = prefs.findMatchColor + '99';
+                  def.colors = Object.assign({}, def.colors, c);
                   window.monaco.editor.defineTheme(id, def);
                 });
               };
-              window.MBEDITOR_setWhitespaceContrast(false);
+              window.MBEDITOR_applyThemeColors({});
               _monacoResolve();
             };
             monacoScript.onerror = function() {

@@ -223,6 +223,8 @@ var FileService = (function () {
   }
 
   function saveFile(path, code) {
+    // A prefetch or seed taken before this write would open as the old content.
+    cancelPrefetch(path);
     return axios.post(window.mbeditorBasePath() + '/file', { path: path, code: code }).then(function(res) { return res.data; });
   }
 
@@ -405,6 +407,7 @@ var FileService = (function () {
       prefetchCache.delete(path);
       return null;
     }
+    prefetchCache.delete(path);
     return entry.promise;
   }
 

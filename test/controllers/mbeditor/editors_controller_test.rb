@@ -640,6 +640,22 @@ module Mbeditor
     # lint language=javascript (babel syntax check)
     # ---------------------------------------------------------------------------
 
+    test "lint and ruby_lsp are turned away while their slots are taken, so a file open never queues behind them" do
+      slots = Mbeditor::EditorsController::INTELLIGENCE_SLOTS
+      slots.acquire(2)
+
+      post "/mbeditor/lint", params: { path: "app/models/user.rb", code: "class User; end\n" }
+      assert_response :service_unavailable
+      post "/mbeditor/ruby_lsp", params: { lsp_method: "hover", path: "app/models/user.rb", content: "x", line: 1, character: 1 }
+      assert_response :service_unavailable
+      assert json["fallback"]
+
+      get "/mbeditor/file", params: { path: "app/models/user.rb" }
+      assert_response :success
+    ensure
+      slots&.release(2)
+    end
+
     test "lint with language javascript returns 422 when the checker is unavailable" do
       File.write(File.join(@workspace, "app.js"), "var x = 1;\n")
       original = Mbeditor.configuration.js_syntax_check

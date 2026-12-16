@@ -1,6 +1,6 @@
 'use strict';
 
-// Hunk-level selection over a unified diff, for the AI modal's Apply tab.
+// Hunk-level selection over a unified diff, for the AI panel's patch rows.
 // Pure text in, text out: parse() splits a patch into files and hunks without
 // altering a byte, and build() joins the chosen ones back. Header lines are
 // kept verbatim and unselected hunks are dropped; the stale counts and start

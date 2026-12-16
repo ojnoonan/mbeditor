@@ -385,6 +385,29 @@ var TabManager = (function () {
     });
   }
 
+  // Review view of a queued AI patch (PatchReviewView). It reads the patch
+  // and its ticks from the AI panel's queue, so the tab holds only the id.
+  // Not persisted (isPatchReview): a reopened page has no queue entry to show.
+  // isDiff keeps the git-diff guards elsewhere (no file fetch, no blame).
+  function openPatchReviewTab(entryId, name) {
+    var state = EditorStore.getState();
+    var tabId = 'patch-review://' + entryId;
+    var held = state.panes.find(function (p) { return p.tabs.some(function (t) { return t.id === tabId; }); });
+    if (held) { switchTab(held.id, tabId); return; }
+    var paneId = state.focusedPaneId;
+    var newTab = {
+      id: tabId, path: tabId, name: name, dirty: false,
+      content: '', viewState: null, isImage: false, isSoftOpen: false,
+      isDiff: true, isPatchReview: true, patchReviewId: entryId
+    };
+    EditorStore.setState({
+      panes: state.panes.map(function (p) {
+        return p.id === paneId ? Object.assign({}, p, { tabs: p.tabs.concat(newTab), activeTabId: tabId }) : p;
+      }),
+      focusedPaneId: paneId, activeTabId: tabId
+    });
+  }
+
   function openCombinedDiffTab(scope, label) {
     var tabId = 'combined-diff://' + (scope || 'local');
     var state = EditorStore.getState();
@@ -840,6 +863,7 @@ var TabManager = (function () {
     openUntitledTab: openUntitledTab,
     getRecentFiles: getRecentFiles,
     openDiffTab: openDiffTab,
+    openPatchReviewTab: openPatchReviewTab,
     openCombinedDiffTab: openCombinedDiffTab,
     closeTab: closeTab,
     switchTab: switchTab,

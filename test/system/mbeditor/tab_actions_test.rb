@@ -60,6 +60,20 @@ module Mbeditor
       assert_no_selector ".tab-item", wait: 10
     end
 
+    test "duplicate in the explorer copies the file beside it and opens the copy" do
+      visit "/mbeditor"
+      assert_selector ".file-tree", wait: 10
+
+      2.times do
+        find(".tree-item[data-path='a.rb']").right_click
+        find(".context-menu-item", text: "Duplicate").click
+      end
+
+      assert_selector ".tab-item", text: "a copy 2.rb", wait: 10
+      assert_equal "class A; end\n", File.read(File.join(@workspace, "a copy.rb"))
+      assert_equal "class A; end\n", File.read(File.join(@workspace, "a copy 2.rb"))
+    end
+
     # Keys go through the page keyboard, which types into whatever has focus;
     # a node's send_keys would click it first and move focus itself.
     def press(*keys)

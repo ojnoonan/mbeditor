@@ -116,7 +116,29 @@ module Mbeditor
       nil
     end
 
+    # The AI panel's thread: the rounds of task + references sent so far.
+    AI_THREAD_MAX_ROUNDS = 200
+
+    def read_ai_thread
+      rounds = locked_json_file(ai_thread_path).read["rounds"]
+      rounds.is_a?(Array) ? rounds : []
+    rescue JSON::ParserError, Errno::ENOENT
+      []
+    end
+
+    def write_ai_thread(rounds)
+      payload = { "rounds" => rounds.first(AI_THREAD_MAX_ROUNDS) }.to_json
+      raise PayloadTooLargeError, "Thread too large" if payload.bytesize > STATE_MAX_BYTES
+      file = locked_json_file(ai_thread_path)
+      file.with_lock { file.write(payload) }
+      nil
+    end
+
     private
+
+    def ai_thread_path
+      @root.join("tmp", "mbeditor_ai_thread.json")
+    end
 
     def ai_queue_path
       @root.join("tmp", "mbeditor_ai_queue.json")

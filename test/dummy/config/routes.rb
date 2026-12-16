@@ -16,6 +16,9 @@ Rails.application.routes.draw do
     resources :users, only: %i[index show]
   end
 
+  # A page for the Live site picker: an ERB view, a partial, a react-rails-style mount.
+  get "live_fixture", to: "live_fixture#index"
+
   delete "logout", to: "sessions#destroy"
 
   mount ActionCable.server => '/cable'

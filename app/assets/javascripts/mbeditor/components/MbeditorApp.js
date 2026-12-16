@@ -127,6 +127,10 @@ var DEFAULT_EDITOR_PREFS = {
   lineNumbers: 'on',
   renderWhitespace: 'none',
   whitespaceHighContrast: false,
+  lineHighlightColor: '',
+  selectionColor: '',
+  wordHighlightColor: '',
+  findMatchColor: '',
   indentRainbow: false,
   scrollBeyondLastLine: false,
   minimap: false,
@@ -622,9 +626,6 @@ var MbeditorApp = function MbeditorApp() {
   var setImportConflict = _useStateImportConflict[1];
 
   // { initialFolder } while the upload dialog is open, null otherwise.
-  var _useStateAiModal = useState(false);
-  var showAiModal = _useStateAiModal[0];
-  var setShowAiModal = _useStateAiModal[1];
   var _useStateImportDialog = useState(null);
   var importDialog = _useStateImportDialog[0];
   var setImportDialog = _useStateImportDialog[1];
@@ -1070,6 +1071,12 @@ var MbeditorApp = function MbeditorApp() {
   var showModelGraphView = _useStateMGV[0];
   var setShowModelGraphView = _useStateMGV[1];
 
+  // Same kind of view as the model graph, but the AI panel stays beside it:
+  // picking an element adds a reference there.
+  var _useStateLSV = useState(false);
+  var showLiveSiteView = _useStateLSV[0];
+  var setShowLiveSiteView = _useStateLSV[1];
+
   var _useStateSB = useState(false);
   var isSwitchingBranch = _useStateSB[0];
   var setIsSwitchingBranch = _useStateSB[1];
@@ -1315,8 +1322,11 @@ var MbeditorApp = function MbeditorApp() {
       applyMarkersForTab(tab.id, nextMarkers);
 
       return res;
-    })["catch"](function () {
+    })["catch"](function (err) {
       _recErr('LINT');
+      // 503: the server turned it away because the linter was busy. Ask again
+      // once the debounce settles, or the last edit keeps stale markers.
+      if (err && err.response && err.response.status === 503) _debouncedAutoLint(tab);
       return null;
     });
   };
@@ -1591,7 +1601,7 @@ var MbeditorApp = function MbeditorApp() {
           return {
             id: p.id,
             activeTabId: p.activeTabId,
-            tabs: p.tabs.filter(function (t) { return !t.isCombinedDiff && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
+            tabs: p.tabs.filter(function (t) { return !t.isCombinedDiff && !t.isPatchReview && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
               return {
                 id: t.id, path: t.path, name: t.name, dirty: t.dirty, viewState: t.viewState,
                 isPreview: !!t.isPreview, previewFor: t.previewFor || null,
@@ -2604,7 +2614,7 @@ var MbeditorApp = function MbeditorApp() {
         return {
           id: p.id,
           activeTabId: p.activeTabId,
-          tabs: p.tabs.filter(function(t) { return !t.isCombinedDiff && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
+          tabs: p.tabs.filter(function(t) { return !t.isCombinedDiff && !t.isPatchReview && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
             return {
               id: t.id,
               path: t.path,
@@ -2648,9 +2658,9 @@ var MbeditorApp = function MbeditorApp() {
   // stays Monaco's default 'vs' and paints light-theme tokens on dark chrome.
   useEffect(function() {
     if (!monacoReady) return;
-    window.MBEDITOR_setWhitespaceContrast(editorPrefs.whitespaceHighContrast === true);
+    window.MBEDITOR_applyThemeColors(editorPrefs);
     window.monaco.editor.setTheme(editorPrefs.theme || 'vs-dark');
-  }, [monacoReady, editorPrefs.theme, editorPrefs.whitespaceHighContrast]);
+  }, [monacoReady, editorPrefs.theme, editorPrefs.whitespaceHighContrast, editorPrefs.lineHighlightColor, editorPrefs.selectionColor, editorPrefs.wordHighlightColor, editorPrefs.findMatchColor]);
 
   useEffect(function() {
     EditorStore.setState({ editorPrefs: editorPrefs });
@@ -2859,6 +2869,10 @@ var MbeditorApp = function MbeditorApp() {
   var activeTab = focusedPane && focusedPane.tabs.find(function (t) {
     return t.id === focusedPane.activeTabId;
   });
+
+  // Opening or switching to a file brings the editor back from the Live site.
+  var activeTabId = activeTab ? activeTab.id : null;
+  useEffect(function () { setShowLiveSiteView(false); }, [activeTabId]);
 
   // ── Collaboration presence (slice 7) ──────────────────────────────────────
   // Only real, openable files belong in presence — virtual tabs (diffs, previews,
@@ -4458,6 +4472,9 @@ var MbeditorApp = function MbeditorApp() {
     if (action === 'rename') {
       handleRenamePath(node);return;
     }
+    if (action === 'duplicate' && node) {
+      handleDuplicateFile(node);return;
+    }
     if (action === 'delete') {
       handleDeletePath(node);return;
     }
@@ -4524,6 +4541,7 @@ var MbeditorApp = function MbeditorApp() {
     // and needs the width. There is no sidebar half to show, so it toggles
     // instead of behaving like the other sidebar tabs.
     if (tab === 'models') {
+      setShowLiveSiteView(false);
       setShowModelGraphView(function (prev) {
         var next = !prev;
         if (next) loadModelGraph(false);
@@ -4758,6 +4776,38 @@ var MbeditorApp = function MbeditorApp() {
 
   var handleCreateCancel = function handleCreateCancel() {
     return setPendingCreate(null);
+  };
+
+  // "name copy.ext", then "name copy 2.ext", ... as VS Code names them.
+  var handleDuplicateFile = function handleDuplicateFile(node) {
+    var slash = node.path.lastIndexOf('/');
+    var dir = slash >= 0 ? node.path.slice(0, slash + 1) : '';
+    var dot = node.name.lastIndexOf('.');
+    var stem = dot > 0 ? node.name.slice(0, dot) : node.name;
+    var ext = dot > 0 ? node.name.slice(dot) : '';
+    var attempt = function (n) {
+      var path = dir + stem + ' copy' + (n > 1 ? ' ' + n : '') + ext;
+      return FileService.createFile(path, content).then(function (res) { return res && res.path || path; }, function (err) {
+        var taken = err && err.response && err.response.data && err.response.data.error === 'File already exists';
+        if (taken && n < 50) return attempt(n + 1);
+        throw err;
+      });
+    };
+    var content;
+    FileService.getFile(node.path).then(function (data) {
+      if (typeof data.content !== 'string') throw new Error('only text files can be duplicated');
+      content = data.content;
+      return attempt(1);
+    }).then(function (createdPath) {
+      var createdName = createdPath.split('/').pop();
+      EditorStore.setStatus('Duplicated as: ' + createdName, 'success');
+      setRevealTarget({ path: createdPath });
+      if (_socketWillBroadcast()) return handleSelectFile(createdPath, createdName);
+      return refreshProjectTree().then(function () { handleSelectFile(createdPath, createdName); });
+    })["catch"](function (err) {
+      var message = err && err.response && err.response.data && err.response.data.error || err.message;
+      EditorStore.setStatus('Duplicate failed: ' + message, 'error');
+    });
   };
 
   var handleRenamePath = function handleRenamePath(targetNode) {
@@ -5286,7 +5336,16 @@ var MbeditorApp = function MbeditorApp() {
         React.createElement("div", { className: "statusbar-sep" }),
         React.createElement(
           "button",
-          { type: "button", className: "statusbar-btn", onClick: function () { return setShowAiModal(true); }, title: "Export project for AI / apply an AI diff" },
+          { type: "button", className: "statusbar-btn", "aria-pressed": showLiveSiteView,
+            onClick: function () { setShowModelGraphView(false); setShowLiveSiteView(!showLiveSiteView); }, title: "Live site: your app in a frame, pick an element to reference it in the AI panel" },
+          React.createElement("i", { className: "fas fa-globe" }),
+          !toolbarIconOnly && " Live site"
+        ),
+        React.createElement("div", { className: "statusbar-sep" }),
+        React.createElement(
+          "button",
+          { type: "button", className: "statusbar-btn", "aria-pressed": !!state.isAiPanelVisible,
+            onClick: function () { EditorStore.setState({ isAiPanelVisible: !state.isAiPanelVisible }); }, title: "AI panel: bundle the project for an AI chat, apply the patches it returns" },
           React.createElement("i", { className: "fas fa-robot" }),
           !toolbarIconOnly && " AI"
         ),
@@ -6184,6 +6243,10 @@ var MbeditorApp = function MbeditorApp() {
           onRefresh: function () { loadModelGraph(true); },
           onOpenModel: function (model) { openSchemaModal(model.name); }
         })
+      ) : showLiveSiteView ? React.createElement(
+        "div",
+        { className: "ide-model-graph-view" },
+        React.createElement(LiveSiteView)
       ) : React.createElement(
       "div",
       { className: "ide-center-column" },
@@ -6294,6 +6357,12 @@ var MbeditorApp = function MbeditorApp() {
                   key: pActiveTab.id,
                   paths: pActiveTab.combinedPaths || [],
                   total: pActiveTab.combinedTotal || 0
+                });
+              } else if (pActiveTab.isPatchReview) {
+                content = React.createElement(window.PatchReviewView, {
+                  key: pActiveTab.id,
+                  entryId: pActiveTab.patchReviewId,
+                  wrap: !!editorPrefs.aiDiffWrap
                 });
               } else if (pActiveTab.isDiff) {
                 content = React.createElement(window.DiffViewer || DiffViewer, {
@@ -6555,6 +6624,17 @@ var MbeditorApp = function MbeditorApp() {
           onOpenFile: openFileFromGitPanel,
           onOpenDiff: TabManager.openDiffTab,
           onOpenAllChanges: function(scope, label) { TabManager.openCombinedDiffTab(scope, label); }
+        })
+      ),
+      state.isAiPanelVisible && !zenMode && !showModelGraphView && React.createElement(
+        "div",
+        { className: "ide-ai-right-panel" },
+        React.createElement(window.AiPanel, {
+          treeData: treeData,
+          draftRefs: state.aiDraftRefs,
+          editorPrefs: editorPrefs,
+          setEditorPrefs: setEditorPrefs,
+          onClose: function () { EditorStore.setState({ isAiPanelVisible: false }); }
         })
       ),
     ),
@@ -6822,6 +6902,10 @@ var MbeditorApp = function MbeditorApp() {
           onClick: function () { return handleContextMenuAction('newFolder'); }
         }),
         React.createElement(window.MenuSeparator),
+        contextMenu.node && contextMenu.node.type === 'file' && React.createElement(window.MenuItem, {
+          icon: "far fa-copy", label: "Duplicate",
+          onClick: function () { return handleContextMenuAction('duplicate'); }
+        }),
         React.createElement(window.MenuItem, {
           icon: "fas fa-pen", label: "Rename",
           onClick: function () { return handleContextMenuAction('rename'); }
@@ -6902,15 +6986,6 @@ var MbeditorApp = function MbeditorApp() {
         )
       )
     ),
-
-    showAiModal && React.createElement(AiRoundTripModal, {
-      treeData: treeData,
-      wrap: !!editorPrefs.aiDiffWrap,
-      editorPrefs: editorPrefs,
-      setEditorPrefs: setEditorPrefs,
-      onWrapChange: function (on) { setEditorPrefs(function (p) { return _extends({}, p, { aiDiffWrap: on }); }); },
-      onClose: function () { setShowAiModal(false); }
-    }),
 
     /* ── Upload dialog ─────────────────────────────────────────────────── */
     importDialog && React.createElement(ImportDialog, {
