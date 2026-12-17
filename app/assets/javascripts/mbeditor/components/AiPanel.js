@@ -180,8 +180,6 @@ function aiClock() {
   return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
 }
 
-var AI_GROUP_PEEK = 3;
-
 // A reference the user attached to a message: { type: 'lines', path, start, end },
 // { type: 'file', path }, or a Live site pick { type: 'element', selector, text,
 // template?, components?: [{ name, path?, line?, bundle? }] }. The text form is
@@ -351,9 +349,6 @@ var AiPanel = function AiPanel(_ref) {
   var _open = React.useState({});
   var open = _open[0];
   var setOpen = _open[1];
-  var _more = React.useState({});
-  var more = _more[0];
-  var setMore = _more[1];
   var _filter = React.useState('');
   var filter = _filter[0];
   var setFilter = _filter[1];
@@ -545,7 +540,6 @@ var AiPanel = function AiPanel(_ref) {
       return Object.assign({}, g, { paths: g.paths.filter(function (p) { return p !== path; }) });
     }).filter(function (g) { return g.paths.length; }));
   };
-  var removeGroup = function (id) { commit(groupsRef.current.filter(function (g) { return g.id !== id; })); };
 
   var openTabPaths = [];
   EditorStore.getState().panes.forEach(function (p) {
@@ -1114,31 +1108,13 @@ var AiPanel = function AiPanel(_ref) {
     }, extra), label);
   };
 
-  var renderGroup = function (g) {
-    var shown = more[g.id] ? g.paths : g.paths.slice(0, AI_GROUP_PEEK);
-    return h('section', { key: g.id, className: 'ai-group' },
-      h('div', { className: 'ai-group-head' },
-        h('span', { className: 'ai-group-title' }, g.label + ' · ' + g.paths.length),
-        h('button', { type: 'button', className: 'ai-x', 'aria-label': 'Remove group ' + g.label, onClick: function () { removeGroup(g.id); } }, '×')),
-      shown.map(function (p) {
-        var isDir = knownPaths[p] === 'folder';
-        var n = isDir && treeInfo[p] ? treeInfo[p].n : null;
-        return h('div', { key: p, className: 'ai-path-row' },
-          h('span', { className: 'ai-path', title: p }, p + (isDir ? '/' : ''),
-            (g.notes && g.notes[p]) && h('span', { className: 'ai-note' }, ' ' + g.notes[p]),
-            n !== null && h('span', { className: 'ai-note' }, ' ' + n + ' file' + (n === 1 ? '' : 's'))),
-          h('button', { type: 'button', className: 'ai-x', 'aria-label': 'Remove ' + p, onClick: function () { removePath(p); } }, '×'));
-      }),
-      g.paths.length > AI_GROUP_PEEK && h('button', {
-        type: 'button', className: 'ai-more', onClick: function () { var m = Object.assign({}, more); m[g.id] = !more[g.id]; setMore(m); }
-      }, more[g.id] ? 'Show less' : '+ ' + (g.paths.length - AI_GROUP_PEEK) + ' more'));
-  };
-
   var exportDisabled = exp.busy || selectedPaths.length === 0;
 
   var filesView = h('div', { className: 'ai-pane ai-export' },
+    h('div', { className: 'ai-chips-head' },
+      h('span', { className: 'ai-group-title' }, 'Add files'),
+      h('button', { type: 'button', className: 'ai-link', disabled: !loaded || groups.length === 0, onClick: function () { commit([]); setChip({ busy: false, note: null }); } }, 'Clear all')),
     h('div', { className: 'ai-chips' },
-      h('span', { className: 'ai-hint' }, 'Add'),
       chipButton('tabs', 'Open tabs (' + openTabPaths.length + ')', function () { chipAdd('tabs', 'Open tabs', openTabPaths); }, openTabPaths.length === 0),
       chipButton('rel-tabs', '+ related to open tabs', addRelatedToTabs, openTabPaths.length === 0),
       chipButton('model', 'Related to model…', function (e) {
@@ -1149,9 +1125,7 @@ var AiPanel = function AiPanel(_ref) {
       }, false, { className: 'ai-chip' + (groups.some(function (g) { return g.id.indexOf('model:') === 0; }) ? ' ai-chip-on' : '') }),
       branchPaths.length > 0 && chipButton('branch', 'Changed on branch (' + branchPaths.length + ')', function () { chipAdd('branch', 'Changed on branch', branchPaths); }),
       chipButton('rails', 'Rails defaults', function () { chipAdd('rails', 'Rails defaults', aiRailsDefaults(treeData, hidden)); },
-        false, { title: 'app, config, db, docs, lib, test, spec and the root Gemfile, Rakefile, README and similar files' }),
-      h('span', { className: 'ai-spacer' }),
-      h('button', { type: 'button', className: 'ai-link', disabled: !loaded || groups.length === 0, onClick: function () { commit([]); setChip({ busy: false, note: null }); } }, 'Clear all')),
+        false, { title: 'app, config, db, docs, lib, test, spec and the root Gemfile, Rakefile, README and similar files' })),
     (chip.busy || chip.note) && h('div', { className: 'ai-hint ai-chip-note', role: 'status' }, chip.busy ? 'Finding related files...' : chip.note),
     modelPop && h(window.Popover, {
       className: 'ai-model-pop', source: modelPop.el, style: { top: modelPop.top, left: modelPop.left }, onDismiss: function () { setModelPop(null); }
@@ -1167,12 +1141,9 @@ var AiPanel = function AiPanel(_ref) {
         h('div', { className: 'ai-hint ai-tree-foot' }, 'Ticking a folder adds the folder. Ticking a file adds just that file.')),
       h('div', { className: 'ai-col' },
         h('div', { className: 'ai-in-head' },
-          h('span', { className: 'ai-in-title' }, 'In this export'),
+          h('span', { className: 'ai-in-title' }, 'Bundle'),
           h('span', { className: 'ai-hint' }, summary)),
-        h('div', { className: 'ai-groups' },
-          groups.map(renderGroup),
-          loaded && groups.length === 0 && h('div', { className: 'ai-hint' }, 'Nothing selected. Add a group above or tick files in the tree.'),
-          h('div', { className: 'ai-hint' }, 'Always included: root .md files and docs/')),
+        h('div', { className: 'ai-hint' }, 'Always included: root .md files and docs/'),
         h('div', { className: 'ai-name' },
           h('label', { className: 'ai-field' }, 'File name',
             h('input', {

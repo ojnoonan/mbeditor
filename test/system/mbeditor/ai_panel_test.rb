@@ -154,12 +154,12 @@ module Mbeditor
       find(".ai-panel-header button[title='Files in the bundle']").click
       assert_selector ".ai-export"
       all(".ai-export label", text: "b.rb").first.find("input[type=checkbox]").click
-      assert_selector ".ai-export .ai-path", text: "b.rb"
+      assert_selector ".ai-export label:has(input:checked)", text: "b.rb"
 
       sleep 1
       open_panel
       find(".ai-panel-header button[title='Files in the bundle']").click
-      assert_selector ".ai-export .ai-path", text: "b.rb", wait: 10
+      assert_selector ".ai-export label:has(input:checked)", text: "b.rb", wait: 10
     end
 
     test "pasting patch text into the composer queues it and leaves the message alone" do
