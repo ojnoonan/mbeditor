@@ -4384,3 +4384,9 @@ i.codicon[class*=codicon-] { font-size: inherit; }
 .codicon[class*=codicon-].ai-ref-icon { font-size: 11px; }
 .codicon[class*=codicon-].ai-patch-icon { font-size: 13px; }
 .ai-panel .import-conflict-btn i.codicon[class*=codicon-] { font-size: 11px; }
+
+/* Codicons are a font, so stroke weight comes from a text stroke in the icon's
+   own colour. Thickens the app's icons without touching Monaco's widgets. */
+#mbeditor-root .codicon:not(.monaco-editor .codicon) {
+  -webkit-text-stroke: 0.35px currentColor;
+}
