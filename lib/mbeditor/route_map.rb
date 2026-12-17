@@ -72,6 +72,7 @@ module Mbeditor
     get    'sw.js',                           to: 'editors#pwa_sw',         format: false
     get    'mbeditor-icon.svg',               to: 'editors#pwa_icon',       format: false
     get    'monaco-editor/*asset_path',       to: 'editors#monaco_asset', format: false
+    get    'assets/*path',                    to: 'assets#show',          format: false
     post   'lint',            to: 'editors#lint'
     post   'quick_fix',       to: 'editors#quick_fix'
     post   'format',          to: 'editors#format_file'

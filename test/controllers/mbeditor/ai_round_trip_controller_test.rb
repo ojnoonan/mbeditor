@@ -125,6 +125,16 @@ module Mbeditor
       assert_equal [], JSON.parse(response.body)["dirs"]
     end
 
+    test "ai_selection keeps groups and drops paths outside the workspace" do
+      groups = [{ id: "picked", label: "Picked", paths: ["lib", "../etc", "/etc/passwd", 5], notes: { "lib" => "x", "n" => 1 } }, "junk"]
+      post "/mbeditor/ai_selection", params: { dirs: ["lib", "../x"], groups: groups }, as: :json, headers: { "X-Mbeditor-Client" => "1" }
+      assert_response :success
+      get "/mbeditor/ai_selection"
+      json = JSON.parse(response.body)
+      assert_equal ["lib"], json["dirs"]
+      assert_equal [{ "id" => "picked", "label" => "Picked", "paths" => ["lib"], "notes" => { "lib" => "x" } }], json["groups"]
+    end
+
     test "ai_prompt returns the default, saves to tmp, and serves the saved text in the prompt" do
       get "/mbeditor/ai_prompt"
 

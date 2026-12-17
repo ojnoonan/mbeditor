@@ -216,11 +216,11 @@ function aiMessage(round) {
 }
 
 function aiFileIcon(path) {
-  return window.getFileIcon ? window.getFileIcon(String(path || '').split('/').pop()) : 'far fa-file-code';
+  return window.getFileIcon ? window.getFileIcon(String(path || '').split('/').pop()) : 'codicon codicon-file-code';
 }
 
 function aiLooksLikeDiff(text) {
-  return /^(diff --git |--- )/m.test(text) && /^@@ /m.test(text);
+  return /^(diff --git |--- |From [0-9a-f]{7,40} )/m.test(text) && /^@@ /m.test(text);
 }
 
 // Adds a reference to the composer and opens the panel. Called by the editor's
@@ -443,6 +443,13 @@ var AiPanel = function AiPanel(_ref) {
   var composerRef = React.useRef(null);
   var threadRef = React.useRef(null);
 
+  var defaultsPending = React.useRef(false);
+  React.useEffect(function () {
+    if (!defaultsPending.current || !treeData.length) return;
+    defaultsPending.current = false;
+    setGroups([{ id: 'rails', label: 'Rails defaults', paths: aiRailsDefaults(treeData, hidden), notes: {} }]);
+  }, [treeData]);
+
   var knownPaths = React.useMemo(function () { return aiKnownPaths(treeData, {}); }, [treeData]);
 
   var setGroups = function (next) {
@@ -457,11 +464,13 @@ var AiPanel = function AiPanel(_ref) {
     axios.get(base + '/ai_selection').then(function (resp) {
       if (cancelled) return;
       var hide = resp.data.hidden || [];
-      var saved = remember && Array.isArray(resp.data.dirs) ? resp.data.dirs : null;
-      if (saved && treeData.length) saved = saved.filter(function (d) { return knownPaths[d]; });
+      var saved = remember && Array.isArray(resp.data.groups) ? resp.data.groups
+        : remember && Array.isArray(resp.data.dirs) ? [{ id: 'picked', label: 'Picked', paths: resp.data.dirs, notes: {} }] : null;
+      if (saved && treeData.length) saved = saved.map(function (g) { return Object.assign({}, g, { paths: g.paths.filter(function (d) { return knownPaths[d]; }) }); });
       setHidden(hide);
-      setGroups(saved ? [{ id: 'picked', label: 'Picked', paths: saved, notes: {} }]
-        : [{ id: 'rails', label: 'Rails defaults', paths: aiRailsDefaults(treeData, hide), notes: {} }]);
+      // Defaults need the tree; if it has not arrived yet the effect below fills them in.
+      defaultsPending.current = !saved && !treeData.length;
+      setGroups(saved || [{ id: 'rails', label: 'Rails defaults', paths: aiRailsDefaults(treeData, hide), notes: {} }]);
     }, function () {
       if (!cancelled) setGroups([{ id: 'rails', label: 'Rails defaults', paths: aiRailsDefaults(treeData, []), notes: {} }]);
     });
@@ -505,7 +514,7 @@ var AiPanel = function AiPanel(_ref) {
 
   var commit = function (next) {
     setGroups(next);
-    if (remember) axios.post(base + '/ai_selection', { dirs: rootsOf(uniquePaths(next)) })["catch"](function () { /* the selection just is not remembered */ });
+    if (remember) axios.post(base + '/ai_selection', { dirs: rootsOf(uniquePaths(next)), groups: next })["catch"](function () { /* the selection just is not remembered */ });
   };
 
   // Adds paths as one group (merging into a group of the same id). Paths already
@@ -986,6 +995,25 @@ var AiPanel = function AiPanel(_ref) {
     }
   };
 
+  // Cmd+V of a patch anywhere in the panel (or with nothing focused) queues it. Other editable
+  // fields (the prompt editor, Monaco) keep their own paste; the composer is the one that yields.
+  var pasteRef = React.useRef(null);
+  pasteRef.current = function (e) {
+    var t = e.target;
+    var inPanel = t && t.closest && t.closest('.ai-panel');
+    var editable = t && t.closest && t.closest('input, textarea, [contenteditable="true"]');
+    if (!(inPanel || t === document.body) || (editable && t !== composerRef.current)) return;
+    var text = e.clipboardData && e.clipboardData.getData('text');
+    if (!text || !aiLooksLikeDiff(text)) return;
+    e.preventDefault();
+    addReply(text);
+  };
+  React.useEffect(function () {
+    var on = function (e) { pasteRef.current(e); };
+    document.addEventListener('paste', on);
+    return function () { document.removeEventListener('paste', on); };
+  }, []);
+
   var hasFiles = function (dt) { return !!dt && Array.prototype.indexOf.call(dt.types || [], 'Files') !== -1; };
   var onPanelDragOver = function (e) {
     if (hasFiles(e.dataTransfer)) e.preventDefault();
@@ -1054,7 +1082,7 @@ var AiPanel = function AiPanel(_ref) {
           type: 'button', className: 'ai-dir-toggle', disabled: !isFolder || kids.length === 0,
           'aria-label': (isOpen ? 'Collapse ' : 'Expand ') + node.name,
           onClick: function () { var o = Object.assign({}, open); o[node.path] = !open[node.path]; setOpen(o); }
-        }, h('i', { className: 'fas fa-chevron-' + (isOpen ? 'down' : 'right'), style: { opacity: isFolder && kids.length ? 1 : 0 } })),
+        }, h('i', { className: 'codicon codicon-chevron-' + (isOpen ? 'down' : 'right'), style: { opacity: isFolder && kids.length ? 1 : 0 } })),
         h('label', { className: 'ai-tree-label', title: node.path },
           h('input', {
             type: 'checkbox', checked: !!r.checked, disabled: r.covered,
@@ -1228,7 +1256,7 @@ var AiPanel = function AiPanel(_ref) {
         }),
         e.status !== 'applied' && h('button', {
           type: 'button', className: 'ide-icon-btn', 'aria-label': 'Remove ' + e.name, title: 'Remove', onClick: function () { removeEntry(e.id); }
-        }, h('i', { className: 'fas fa-xmark', 'aria-hidden': 'true' }))),
+        }, h('i', { className: 'codicon codicon-close', 'aria-hidden': 'true' }))),
       e.error && h('div', { className: 'ai-card-sub ai-card-err' }, e.error),
       e.exportBranches && e.exportBranches.length > 0 && h('div', { className: 'ai-card-sub ai-card-err' },
         'Exported on ' + e.exportBranches.join(', ') + (curBranch ? ' — you\'re on ' + curBranch : '')),
@@ -1243,11 +1271,11 @@ var AiPanel = function AiPanel(_ref) {
   var renderRefs = function (refs, onRemove) {
     return h('div', { className: 'ai-refs' }, refs.map(function (r) {
       return h('span', { key: aiRefText(r), className: 'ai-ref', title: aiRefText(r) },
-        h('i', { className: 'ai-ref-icon ' + (r.type === 'element' ? 'fas fa-code' : aiFileIcon(r.path)), 'aria-hidden': 'true' }),
+        h('i', { className: 'ai-ref-icon ' + (r.type === 'element' ? 'codicon codicon-code' : aiFileIcon(r.path)), 'aria-hidden': 'true' }),
         h('span', { className: 'ai-ref-label' }, aiRefLabel(r)),
         onRemove && h('button', {
           type: 'button', className: 'ai-ref-x', 'aria-label': 'Remove ' + aiRefText(r), onClick: function () { onRemove(r); }
-        }, h('i', { className: 'fas fa-xmark', 'aria-hidden': 'true' })));
+        }, h('i', { className: 'codicon codicon-close', 'aria-hidden': 'true' })));
     }));
   };
 
@@ -1264,23 +1292,23 @@ var AiPanel = function AiPanel(_ref) {
         h('p', { className: 'ai-reply-text' }, 'Ready for the chat. ',
           h('span', { className: 'ai-reply-note' }, first ? 'Upload the ' + bundleLabel.toLowerCase() + ', then paste the message.' : 'Paste the message into the same chat.')),
         first && h('div', { className: 'ai-bundle' },
-          h('i', { className: 'ai-bundle-icon ' + (splits ? 'fas fa-file-zipper' : 'fas fa-file-lines'), 'aria-hidden': 'true' }),
+          h('i', { className: 'ai-bundle-icon ' + (splits ? 'codicon codicon-file-zip' : 'codicon codicon-file-text'), 'aria-hidden': 'true' }),
           h('div', { className: 'ai-patch-info' },
             h('div', { className: 'ai-card-name', title: name }, name),
             h('div', { className: 'ai-card-status' }, summary)),
           h('button', {
             type: 'button', className: 'import-conflict-btn import-conflict-btn-ghost', disabled: exportDisabled, onClick: function () { download(r.id); }
-          }, h('i', { className: 'fas fa-download', 'aria-hidden': 'true' }), exp.busy ? 'Building...' : 'Download')),
+          }, h('i', { className: 'codicon codicon-cloud-download', 'aria-hidden': 'true' }), exp.busy ? 'Building...' : 'Download')),
         h('div', { className: 'ai-message-wrap' },
           h('pre', { className: 'ai-message' }, aiMessage(r)),
           h('button', {
             type: 'button', className: 'ide-icon-btn ai-copy-btn', 'aria-label': copiedThis ? 'Copied' : 'Copy message', title: copiedThis ? 'Copied' : 'Copy message',
             onClick: function () { copyMessage(r); }
-          }, h('i', { className: copiedThis ? 'fas fa-check' : 'far fa-copy', 'aria-hidden': 'true' }))),
+          }, h('i', { className: copiedThis ? 'codicon codicon-check' : 'codicon codicon-copy', 'aria-hidden': 'true' }))),
         !first && h('div', { className: 'ai-reply-actions' },
           h('button', {
             type: 'button', className: 'import-conflict-btn import-conflict-btn-ghost', disabled: exportDisabled, title: 'The bundle again, for a new chat', onClick: function () { download(r.id); }
-          }, h('i', { className: 'fas fa-download', 'aria-hidden': 'true' }), 'Download again'))),
+          }, h('i', { className: 'codicon codicon-cloud-download', 'aria-hidden': 'true' }), 'Download again'))),
       queue.filter(function (e) { return e.round === r.id; }).map(renderPatch));
   };
 
@@ -1315,17 +1343,11 @@ var AiPanel = function AiPanel(_ref) {
         'aria-activedescendant': composerRect ? 'ai-mention-' + mention.active : undefined,
         onChange: function (e) { setDraft(e.target.value); updateMention(e.target); },
         onClick: function (e) { updateMention(e.target); },
-        onKeyDown: onComposerKeyDown,
-        onPaste: function (e) {
-          var text = e.clipboardData && e.clipboardData.getData('text');
-          if (!text || !aiLooksLikeDiff(text)) return;
-          e.preventDefault();
-          addReply(text);
-        }
+        onKeyDown: onComposerKeyDown
       }),
       h('div', { className: 'ai-composer-actions' },
         h('label', { className: 'import-conflict-btn import-conflict-btn-ghost ai-file-btn', title: 'Add a .patch file' },
-          h('i', { className: 'fas fa-paperclip', 'aria-hidden': 'true' }), 'Patch',
+          h('i', { className: 'codicon codicon-attach', 'aria-hidden': 'true' }), 'Patch',
           h('input', {
             type: 'file', multiple: true, accept: '.patch,.diff,.txt',
             onChange: function (e) { addFiles(e.target.files); e.target.value = ''; }
@@ -1333,7 +1355,7 @@ var AiPanel = function AiPanel(_ref) {
         h('span', { className: 'ai-hint ai-composer-hint' }, 'or drop / paste one'),
         h('button', {
           type: 'button', className: 'ide-icon-btn ai-send', disabled: !draft.trim(), onClick: send, 'aria-label': 'Send', title: 'Send (Enter)'
-        }, h('i', { className: 'fas fa-paper-plane', 'aria-hidden': 'true' })))),
+        }, h('i', { className: 'codicon codicon-send', 'aria-hidden': 'true' })))),
     composerRect && h(window.Popover, {
       className: 'ai-mention-pop', id: 'ai-mention-list', role: 'listbox', source: composerRef.current,
       style: { left: composerRect.left, bottom: window.innerHeight - composerRect.top + 4, width: composerRect.width },
@@ -1358,13 +1380,13 @@ var AiPanel = function AiPanel(_ref) {
       h('button', {
         type: 'button', className: 'ide-icon-btn', 'aria-pressed': view === 'files', 'aria-label': 'Files in the bundle', title: 'Files in the bundle',
         onClick: function () { setView(view === 'files' ? 'thread' : 'files'); }
-      }, h('i', { className: 'fas fa-folder-tree', 'aria-hidden': 'true' })),
+      }, h('i', { className: 'codicon codicon-list-tree', 'aria-hidden': 'true' })),
       h('button', {
         type: 'button', className: 'ide-icon-btn', disabled: !rounds.length && !queue.length, 'aria-label': 'New thread', title: 'New thread', onClick: newThread
-      }, h('i', { className: 'fas fa-plus', 'aria-hidden': 'true' })),
+      }, h('i', { className: 'codicon codicon-add', 'aria-hidden': 'true' })),
       h('button', {
         type: 'button', className: 'ide-icon-btn', 'aria-label': 'Close AI panel', title: 'Close', onClick: onClose
-      }, h('i', { className: 'fas fa-xmark', 'aria-hidden': 'true' }))),
+      }, h('i', { className: 'codicon codicon-close', 'aria-hidden': 'true' }))),
     view === 'files' ? filesView : threadView);
 };
 

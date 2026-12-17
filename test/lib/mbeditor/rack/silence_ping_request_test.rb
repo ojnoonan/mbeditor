@@ -57,22 +57,6 @@ module Mbeditor
         assert_equal ::Logger::WARN, logger.silence_level
       end
 
-      test "silences editor asset requests" do
-        logger = FakeLogger.new(false)
-        Rails.logger = logger
-
-        status, _headers, body = build_middleware.call(
-          "REQUEST_METHOD" => "GET",
-          "SCRIPT_NAME" => "",
-          "PATH_INFO" => "/assets/react.min.js",
-          "HTTP_REFERER" => "http://example.test/mbeditor"
-        )
-
-        assert_equal 200, status
-        assert_equal ["ok"], body
-        assert_equal true, logger.silenced
-      end
-
       test "silences editor state requests" do
         logger = FakeLogger.new(false)
         Rails.logger = logger
@@ -88,14 +72,14 @@ module Mbeditor
         assert_equal true, logger.silenced
       end
 
-      test "silences /assets/mbeditor/ requests unconditionally" do
+      test "silences the editor's own asset requests" do
         logger = FakeLogger.new(false)
         Rails.logger = logger
 
         status, _headers, body = build_middleware.call(
           "REQUEST_METHOD" => "GET",
           "SCRIPT_NAME" => "",
-          "PATH_INFO" => "/assets/mbeditor/application-abc123.css"
+          "PATH_INFO" => "/mbeditor/assets/mbeditor/application.css"
         )
 
         assert_equal 200, status

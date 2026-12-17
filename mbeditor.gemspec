@@ -26,6 +26,5 @@ Gem::Specification.new do |spec|
   }
 
   spec.add_dependency "rails", ">= 7.1", "< 9.0"
-  spec.add_dependency "sprockets-rails", ">= 3.4"
 
 end

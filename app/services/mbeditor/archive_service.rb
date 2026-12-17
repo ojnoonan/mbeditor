@@ -10,7 +10,7 @@ module Mbeditor
   #
   # tar.gz rather than zip because Gem::Package::TarWriter and Zlib ship with
   # Ruby; a zip writer would mean adding rubyzip to a gemspec that declares
-  # only rails and sprockets-rails.
+  # only rails.
   #
   # Callers pass paths that have already been through resolve_path. The walk
   # re-checks every entry it discovers anyway — see #collect.

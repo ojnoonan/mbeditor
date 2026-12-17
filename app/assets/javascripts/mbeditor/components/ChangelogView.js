@@ -9,7 +9,7 @@
   var useEffect = _React.useEffect;
   var useState = _React.useState;
 
-  var SECTION_ICONS = { Added: 'fas fa-plus-circle', Fixed: 'fas fa-wrench', Changed: 'fas fa-exchange-alt', Removed: 'fas fa-minus-circle', Performance: 'fas fa-bolt', Tests: 'fas fa-vial', Security: 'fas fa-shield-alt' };
+  var SECTION_ICONS = { Added: 'codicon codicon-add', Fixed: 'codicon codicon-wrench', Changed: 'codicon codicon-arrow-swap', Removed: 'codicon codicon-remove', Performance: 'codicon codicon-zap', Tests: 'codicon codicon-beaker', Security: 'codicon codicon-shield' };
   // Shared with EditorPanel.js's markdown preview, which renders untrusted
   // workspace files through the same marked renderer. One definition on
   // purpose: this is the allow-list that keeps `javascript:` out of an href,
@@ -47,7 +47,7 @@
           (date ? '<span class="changelog-version-date">' + date + '</span>' : '') + '</div>\n';
       }
       if (level === 3) {
-        var iconClass = SECTION_ICONS[text] || 'fas fa-tag';
+        var iconClass = SECTION_ICONS[text] || 'codicon codicon-tag';
         return '<div class="changelog-section changelog-section-' + text.toLowerCase() + '"><i class="' + iconClass + '"></i> ' + text + '</div>\n';
       }
       return '<h1 class="changelog-h1">' + text + '</h1>\n';
@@ -110,7 +110,7 @@
     if (!changelogState || changelogState.loading) {
       return React.createElement(
         'div', { className: 'changelog-loading' },
-        React.createElement('i', { className: 'fas fa-spinner fa-spin', style: { marginRight: '8px' } }),
+        React.createElement('i', { className: 'codicon codicon-loading codicon-modifier-spin', style: { marginRight: '8px' } }),
         'Loading changelog…'
       );
     }
@@ -118,7 +118,7 @@
     if (changelogState.error) {
       return React.createElement(
         'div', { className: 'changelog-error' },
-        React.createElement('i', { className: 'fas fa-exclamation-circle', style: { marginRight: '8px' } }),
+        React.createElement('i', { className: 'codicon codicon-error', style: { marginRight: '8px' } }),
         changelogState.error
       );
     }

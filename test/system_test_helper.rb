@@ -10,8 +10,8 @@ Minitest::Reporters.use! Minitest::Reporters::ProgressReporter.new
 
 MBEDITOR_CUPRITE_OPTIONS = {
   headless: true,
-  # Page-load timeout: CI precompiles assets before system tests, so 60 s is
-  # generous, but slow Ruby 3.0 runners still need headroom.  Override via env.
+  # Page-load timeout: 60 s is generous, but slow Ruby 3.0 runners still need
+  # headroom.  Override via env.
   timeout: ENV.fetch("MBEDITOR_CUPRITE_TIMEOUT", "60").to_i,
   process_timeout: ENV.fetch("MBEDITOR_CUPRITE_PROCESS_TIMEOUT", "120").to_i,
   # Suppress PendingConnectionsError in case any background resource is still

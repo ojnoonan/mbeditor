@@ -156,14 +156,14 @@ var LiveSiteView = (function () {
     return h('div', { className: 'ide-model-graph ide-live-site' },
       h('form', { className: 'ide-model-graph-toolbar', onSubmit: go },
         h('button', { type: 'button', className: 'ide-model-graph-btn', title: 'Back', onClick: function () { win().history.back(); } },
-          h('i', { className: 'fas fa-arrow-left' })),
+          h('i', { className: 'codicon codicon-arrow-left' })),
         h('button', { type: 'button', className: 'ide-model-graph-btn', title: 'Reload', onClick: function () { win().location.reload(); } },
-          h('i', { className: 'fas fa-redo' })),
+          h('i', { className: 'codicon codicon-redo' })),
         h('input', { className: 'ide-model-graph-search ide-live-site-path', type: 'text', value: input, 'aria-label': 'Path',
           onChange: function (e) { setInput(e.target.value); } }),
         h('button', { type: 'button', className: 'ide-model-graph-btn', 'aria-pressed': pick, disabled: !!problem,
           title: 'Pick an element to reference in the AI panel (Esc to stop)', onClick: function () { setPick(!pick); } },
-          h('i', { className: 'fas fa-crosshairs' }), ' Pick'),
+          h('i', { className: 'codicon codicon-target' }), ' Pick'),
         problem
           ? h('span', { className: 'ide-model-graph-warn' }, problem)
           : noTemplates && h('span', { className: 'ide-model-graph-hint' }, 'Set config.annotate_views = true in the mbeditor initializer to see which template an element came from.')),

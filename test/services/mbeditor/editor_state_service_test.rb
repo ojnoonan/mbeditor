@@ -25,6 +25,10 @@ module Mbeditor
         assert_equal %w[app Gemfile], EditorStateService.new(Pathname.new(dir)).read_ai_selection
         service.write_ai_selection([])
         assert_equal [], service.read_ai_selection
+        assert_nil service.read_ai_selection_groups
+        g = [{ "id" => "picked", "label" => "Picked", "paths" => ["app"], "notes" => {} }]
+        service.write_ai_selection(["app"], g)
+        assert_equal g, service.read_ai_selection_groups
         assert_equal({}, service.read_state)
       end
     end

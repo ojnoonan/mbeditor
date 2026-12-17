@@ -40,7 +40,7 @@ var FileHistoryPanel = function FileHistoryPanel(_ref) {
       React.createElement(
         'div',
         { className: 'ide-file-history-title' },
-        React.createElement('i', { className: 'fas fa-history' }),
+        React.createElement('i', { className: 'codicon codicon-history' }),
         React.createElement(
           'span',
           null,
@@ -51,7 +51,7 @@ var FileHistoryPanel = function FileHistoryPanel(_ref) {
       React.createElement(
         'button',
         { className: 'ide-icon-btn', onClick: onClose, title: 'Close History' },
-        React.createElement('i', { className: 'fas fa-times' })
+        React.createElement('i', { className: 'codicon codicon-close' })
       )
     ),
     React.createElement(

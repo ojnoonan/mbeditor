@@ -201,7 +201,7 @@ var TabBar = function TabBar(_ref) {
             }
           }
         },
-        React.createElement('i', { className: 'tab-item-icon ' + (window.getFileIcon ? window.getFileIcon(tab.name) : 'far fa-file-code') }),
+        React.createElement('i', { className: 'tab-item-icon ' + (window.getFileIcon ? window.getFileIcon(tab.name) : 'codicon codicon-file-code') }),
         React.createElement(
           'div',
           { className: 'tab-item-name' },
@@ -224,7 +224,7 @@ var TabBar = function TabBar(_ref) {
               onClose(tab.id);
             }
           },
-          React.createElement('i', { className: 'fas fa-times' })
+          React.createElement('i', { className: 'codicon codicon-close' })
         )
       );
     })
@@ -236,7 +236,7 @@ var TabBar = function TabBar(_ref) {
         title: 'New File',
         onClick: function (e) { e.stopPropagation(); onNewFile(); }
       },
-      React.createElement('i', { className: 'fas fa-plus' })
+      React.createElement('i', { className: 'codicon codicon-add' })
     )
   ),
   // A PopupMenu (popover + arrow-key buttons): outside clicks and Esc close
@@ -254,16 +254,16 @@ var TabBar = function TabBar(_ref) {
       onDismiss: function () { setTabContextMenu(null); },
       onContextMenu: function (e) { e.preventDefault(); }
     },
-    menuItem('fas fa-times', 'Close', function() { setTabContextMenu(null); onClose(tabContextMenu.tab.id); }),
-    onCloseOthers && menuItem('fas fa-times-circle', 'Close Others', function() { setTabContextMenu(null); onCloseOthers(tabContextMenu.tab.id); }),
-    onCloseSaved && menuItem('fas fa-check', 'Close Saved', function() { setTabContextMenu(null); onCloseSaved(); }),
-    onCloseAll && menuItem('fas fa-times', 'Close All', function() { setTabContextMenu(null); onCloseAll(); }),
+    menuItem('codicon codicon-close', 'Close', function() { setTabContextMenu(null); onClose(tabContextMenu.tab.id); }),
+    onCloseOthers && menuItem('codicon codicon-close', 'Close Others', function() { setTabContextMenu(null); onCloseOthers(tabContextMenu.tab.id); }),
+    onCloseSaved && menuItem('codicon codicon-check', 'Close Saved', function() { setTabContextMenu(null); onCloseSaved(); }),
+    onCloseAll && menuItem('codicon codicon-close', 'Close All', function() { setTabContextMenu(null); onCloseAll(); }),
     React.createElement(window.MenuSeparator),
-    onShowHistory && menuItem('fas fa-history', 'File History', function() {
+    onShowHistory && menuItem('codicon codicon-history', 'File History', function() {
       setTabContextMenu(null);
       onShowHistory(tabContextMenu.tab.path);
     }),
-    onRevealInExplorer && menuItem('fas fa-sitemap', 'Find in Explorer', function() {
+    onRevealInExplorer && menuItem('codicon codicon-type-hierarchy', 'Find in Explorer', function() {
       setTabContextMenu(null);
       onRevealInExplorer(tabContextMenu.tab.path);
     })

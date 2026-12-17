@@ -15,4 +15,7 @@ gem "minitest-reporters", require: false
 gem "puma"
 gem "rubocop",            require: false
 gem "rubocop-rails",      require: false
+# The dummy app is a Sprockets host. mbeditor serves its own assets and needs
+# no pipeline; this proves it coexists with one.
+gem "sprockets-rails"
 gem "webmock",            require: false

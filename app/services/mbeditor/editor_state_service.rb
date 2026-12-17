@@ -89,8 +89,17 @@ module Mbeditor
       nil
     end
 
-    def write_ai_selection(dirs)
-      payload = { "dirs" => dirs }.to_json
+    # The export's groups ([{id, label, paths, notes}]), saved beside the flat dirs so a reload
+    # keeps "Open tabs" / "Related" / "Picked" as the user built them. Nil before a save.
+    def read_ai_selection_groups
+      groups = locked_json_file(ai_selection_path).read["groups"]
+      groups.is_a?(Array) ? groups : nil
+    rescue JSON::ParserError, Errno::ENOENT
+      nil
+    end
+
+    def write_ai_selection(dirs, groups = nil)
+      payload = { "dirs" => dirs, "groups" => groups }.to_json
       raise PayloadTooLargeError, "State payload too large" if payload.bytesize > STATE_MAX_BYTES
       file = locked_json_file(ai_selection_path)
       file.with_lock { file.write(payload) }

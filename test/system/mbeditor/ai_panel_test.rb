@@ -148,5 +148,40 @@ module Mbeditor
       assert_equal "class BB; end\n", File.read(File.join(@workspace, "b.rb"))
       assert_no_selector ".prv", wait: 10
     end
+
+    test "the ticked export files survive a reload" do
+      open_panel
+      find(".ai-panel-header button[title='Files in the bundle']").click
+      assert_selector ".ai-export"
+      all(".ai-export label", text: "b.rb").first.find("input[type=checkbox]").click
+      assert_selector ".ai-export .ai-path", text: "b.rb"
+
+      sleep 1
+      open_panel
+      find(".ai-panel-header button[title='Files in the bundle']").click
+      assert_selector ".ai-export .ai-path", text: "b.rb", wait: 10
+    end
+
+    test "pasting patch text into the composer queues it and leaves the message alone" do
+      open_panel
+      find(".ai-composer textarea").send_keys("Edit", :enter)
+      assert_selector ".ai-bubble-user"
+      find(".ai-composer textarea").set("keep me")
+      page.execute_script(<<~JS, PATCH)
+        var ta = document.querySelector('.ai-composer textarea');
+        var dt = new DataTransfer();
+        dt.setData('text/plain', arguments[0]);
+        ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      JS
+      assert_selector ".ai-patch", text: "Pasted 1", wait: 10
+      assert_equal "keep me", find(".ai-composer textarea").value
+
+      page.execute_script(<<~JS, PATCH)
+        var dt = new DataTransfer();
+        dt.setData('text/plain', arguments[0]);
+        document.querySelector('.ai-panel-header').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      JS
+      assert_selector ".ai-patch", text: "Pasted 2", wait: 10
+    end
   end
 end

@@ -72,7 +72,7 @@ var ImportDialog = function ImportDialog(_ref) {
         className: 'import-dest-option' + (active ? ' active' : ''),
         onClick: function () { setDest(prefix); }
       },
-      React.createElement('i', { className: (active ? 'fas fa-dot-circle' : 'far fa-circle') + ' import-dest-radio' }),
+      React.createElement('i', { className: (active ? 'codicon codicon-record' : 'codicon-circle-large-outline') + ' import-dest-radio' }),
       React.createElement('span', { className: 'import-dest-label' }, label),
       hint && React.createElement('span', { className: 'import-dest-hint' }, hint)
     );
@@ -114,12 +114,12 @@ var ImportDialog = function ImportDialog(_ref) {
       React.createElement(
         'div', { className: 'schema-modal-header' },
         React.createElement('div', { className: 'schema-modal-title' },
-          React.createElement('i', { className: 'fas fa-upload', style: { marginRight: '8px', opacity: 0.7 } }),
+          React.createElement('i', { className: 'codicon codicon-cloud-upload', style: { marginRight: '8px', opacity: 0.7 } }),
           'Upload files'),
         React.createElement(
           'button',
           { className: 'schema-modal-close', onClick: onCancel, title: 'Close' },
-          React.createElement('i', { className: 'fas fa-times' })
+          React.createElement('i', { className: 'codicon codicon-close' })
         )
       ),
       React.createElement(
@@ -131,13 +131,13 @@ var ImportDialog = function ImportDialog(_ref) {
             'button',
             { type: 'button', className: 'import-pick-btn',
               onClick: function () { filesInputRef.current && filesInputRef.current.click(); } },
-            React.createElement('i', { className: 'far fa-file' }), ' Choose files…'
+            React.createElement('i', { className: 'codicon codicon-file' }), ' Choose files…'
           ),
           React.createElement(
             'button',
             { type: 'button', className: 'import-pick-btn',
               onClick: function () { folderInputRef.current && folderInputRef.current.click(); } },
-            React.createElement('i', { className: 'far fa-folder' }), ' Choose folder…'
+            React.createElement('i', { className: 'codicon codicon-folder' }), ' Choose folder…'
           ),
           React.createElement('input', {
             ref: filesInputRef, type: 'file', multiple: true,

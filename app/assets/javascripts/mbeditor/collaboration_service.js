@@ -170,9 +170,8 @@ var CollaborationService = (function () {
         key: 'libraries',
         label: 'Collaboration libraries loaded',
         ok: typeof window.Y !== 'undefined' && typeof window.MonacoBinding !== 'undefined',
-        detail: 'vendor/assets/javascripts/yjs-collab.js is served by the asset pipeline. ' +
-                'If this fails, the host app is not serving it — try rails assets:clobber, ' +
-                'or check config.assets.precompile.'
+        detail: 'vendor/assets/javascripts/yjs-collab.js is served by the engine at ' +
+                '<mount>/assets/yjs-collab.js. If this fails, check that URL in the network tab.'
       },
       {
         key: 'actioncable',

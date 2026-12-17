@@ -181,9 +181,9 @@ var QuickOpenDialog = function QuickOpenDialog(_ref) {
 
   var getQuickOpenIcon = function getQuickOpenIcon(path, name, type) {
     if (type === 'dir') {
-      return React.createElement('i', { className: 'fas fa-folder quick-open-result-icon quick-open-folder-icon', 'aria-hidden': 'true' });
+      return React.createElement('i', { className: 'codicon codicon-folder quick-open-result-icon quick-open-folder-icon', 'aria-hidden': 'true' });
     }
-    var iconClass = window.getFileIcon ? window.getFileIcon(path || name || '') : 'far fa-file-code';
+    var iconClass = window.getFileIcon ? window.getFileIcon(path || name || '') : 'codicon codicon-file-code';
     return React.createElement('i', { className: iconClass + ' quick-open-result-icon', 'aria-hidden': 'true' });
   };
 
@@ -251,7 +251,7 @@ var QuickOpenDialog = function QuickOpenDialog(_ref) {
         title: starred ? 'Remove from favourites' : 'Add to favourites',
         onClick: function (e) { toggleFavourite(path, e); }
       },
-      React.createElement('i', { className: starred ? 'fas fa-star' : 'far fa-star' })
+      React.createElement('i', { className: starred ? 'codicon codicon-star-full' : 'codicon codicon-star-full' })
     );
   }
 
@@ -281,7 +281,7 @@ var QuickOpenDialog = function QuickOpenDialog(_ref) {
       'div',
       { className: 'quick-open-section' },
       React.createElement('div', { className: 'quick-open-section-header' },
-        React.createElement('i', { className: 'fas fa-star', style: { marginRight: '6px', fontSize: '10px' } }),
+        React.createElement('i', { className: 'codicon codicon-star-full', style: { marginRight: '6px', fontSize: '10px' } }),
         'Favourites'
       ),
       rows
@@ -298,7 +298,7 @@ var QuickOpenDialog = function QuickOpenDialog(_ref) {
           className: 'quick-open-result quick-open-recent-row',
           onClick: function () { setQuery(q); if (inputRef.current) inputRef.current.focus(); }
         },
-        React.createElement('i', { className: 'fas fa-history quick-open-result-icon', 'aria-hidden': 'true' }),
+        React.createElement('i', { className: 'codicon codicon-history quick-open-result-icon', 'aria-hidden': 'true' }),
         React.createElement(
           'div',
           { className: 'quick-open-result-body' },
@@ -310,7 +310,7 @@ var QuickOpenDialog = function QuickOpenDialog(_ref) {
       'div',
       { className: 'quick-open-section' },
       React.createElement('div', { className: 'quick-open-section-header quick-open-section-header-muted' },
-        React.createElement('i', { className: 'fas fa-history', style: { marginRight: '6px', fontSize: '10px' } }),
+        React.createElement('i', { className: 'codicon codicon-history', style: { marginRight: '6px', fontSize: '10px' } }),
         'Recent Searches'
       ),
       rows
@@ -380,7 +380,7 @@ var QuickOpenDialog = function QuickOpenDialog(_ref) {
             title: 'Clear search',
             'aria-label': 'Clear search'
           },
-          React.createElement('i', { className: 'fas fa-times' })
+          React.createElement('i', { className: 'codicon codicon-close' })
         )
       ),
       React.createElement(
@@ -396,7 +396,7 @@ var QuickOpenDialog = function QuickOpenDialog(_ref) {
               favourites.length === 0 && recentSearches.length === 0 && React.createElement(
                 'div',
                 { className: 'quick-open-empty-hint' },
-                React.createElement('i', { className: 'far fa-star', style: { marginRight: '6px' } }),
+                React.createElement('i', { className: 'codicon codicon-star-full', style: { marginRight: '6px' } }),
                 'Star files to add favourites. Recent searches will appear here too.'
               )
             )

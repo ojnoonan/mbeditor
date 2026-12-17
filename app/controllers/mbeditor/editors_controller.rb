@@ -47,6 +47,8 @@ module Mbeditor
     # ponytail: fixed count sized for Puma's 3-thread default; derive it from
     # the server's max_threads if a host ever runs fewer.
     INTELLIGENCE_SLOTS = Concurrent::Semaphore.new(2)
+    AI_SELECTION_MAX_PATHS = 5000
+    AI_SELECTION_MAX_GROUPS = 50
     around_action :limit_intelligence_requests, only: %i[lint ruby_lsp]
 
     class << self
@@ -414,13 +416,13 @@ module Mbeditor
     # GET /mbeditor/ai_selection — the saved export folders (nil before the
     # first save) and the paths the picker must not offer.
     def ai_selection
-      render json: { dirs: editor_state_service.read_ai_selection, hidden: AiBundleService.hidden_paths(workspace_root) }
+      render json: { dirs: editor_state_service.read_ai_selection, groups: editor_state_service.read_ai_selection_groups, hidden: AiBundleService.hidden_paths(workspace_root) }
     end
 
-    # POST /mbeditor/ai_selection — JSON { dirs: [...] }
+    # POST /mbeditor/ai_selection — JSON { dirs: [...], groups?: [{ id, label, paths, notes }] }
     def save_ai_selection
-      dirs = Array(params[:dirs]).grep(String).first(5000)
-      editor_state_service.write_ai_selection(dirs)
+      dirs = ai_selection_paths(params[:dirs])
+      editor_state_service.write_ai_selection(dirs, ai_selection_groups(params.to_unsafe_h[:groups]))
       render json: { ok: true }
     rescue EditorStateService::PayloadTooLargeError
       render json: { error: "State payload too large" }, status: :content_too_large
@@ -499,11 +501,12 @@ module Mbeditor
     # apply that finds one writes nothing and is a 422. Non-GET, so
     # verify_mbeditor_client guards it.
     def apply_patch
-      cast = ActiveModel::Type::Boolean.new
-      check = cast.cast(params.fetch(:check, true))
+      # Not ActiveModel::Type::Boolean: a host without ActiveRecord never loads ActiveModel.
+      truthy = ->(v) { [true, "true", "1", "t", "on"].include?(v.is_a?(String) ? v.downcase : v) }
+      check = truthy.call(params.fetch(:check, true))
       root = workspace_root.to_s
       result = PatchApplyService.new(workspace_root).call(
-        params[:patch].to_s, check: check, skip_conflicts: cast.cast(params[:skip_conflicts]) == true,
+        params[:patch].to_s, check: check, skip_conflicts: truthy.call(params[:skip_conflicts]),
                              blocked: ->(rel) { path_blocked_for_operations?(File.join(root, rel)) }
       )
       unless check
@@ -1452,6 +1455,21 @@ module Mbeditor
     end
 
     # A thread reference, whitelisted per type; anything else is dropped.
+
+    # Workspace-relative strings that resolve inside the workspace; anything else is dropped.
+    def ai_selection_paths(raw)
+      Array(raw).grep(String).select { |p| p.length <= 1024 && !p.start_with?("/") && resolve_path(p) }.first(AI_SELECTION_MAX_PATHS)
+    end
+
+    def ai_selection_groups(raw)
+      return nil unless raw.is_a?(Array)
+
+      raw.grep(Hash).first(AI_SELECTION_MAX_GROUPS).map do |g|
+        notes = g["notes"].is_a?(Hash) ? g["notes"].select { |k, v| k.is_a?(String) && v.is_a?(String) }.first(AI_SELECTION_MAX_PATHS).to_h { |k, v| [k, v[0, 200]] } : {}
+        { "id" => g["id"].to_s[0, 100], "label" => g["label"].to_s[0, 100], "paths" => ai_selection_paths(g["paths"]), "notes" => notes }
+      end
+    end
+
     def ai_ref(ref)
       return unless ref.is_a?(Hash)
 

@@ -2254,7 +2254,7 @@ var EditorPanel = function EditorPanel(_ref) {
     return React.createElement(
       'div',
       { className: 'monaco-container file-not-found-overlay' },
-      React.createElement('i', { className: 'fas fa-exclamation-circle file-not-found-icon' }),
+      React.createElement('i', { className: 'codicon codicon-error file-not-found-icon' }),
       React.createElement('p', { className: 'file-not-found-title' }, 'File not available on this branch'),
       React.createElement('p', { className: 'file-not-found-path' }, tab.path)
     );
@@ -2313,7 +2313,7 @@ var EditorPanel = function EditorPanel(_ref) {
       if (i > 0) {
         nodes.push(React.createElement('i', {
           key: 'sep-' + i,
-          className: 'fas fa-chevron-right ide-breadcrumb-sep',
+          className: 'codicon codicon-chevron-right ide-breadcrumb-sep',
           'aria-hidden': 'true'
         }));
       }
@@ -2322,7 +2322,7 @@ var EditorPanel = function EditorPanel(_ref) {
           'span',
           { key: 'seg-' + i, className: 'ide-breadcrumb-file' },
           React.createElement('i', {
-            className: (window.getFileIcon ? window.getFileIcon(path) : 'far fa-file-code') + ' ide-breadcrumb-file-icon',
+            className: (window.getFileIcon ? window.getFileIcon(path) : 'codicon codicon-file-code') + ' ide-breadcrumb-file-icon',
             'aria-hidden': 'true'
           }),
           seg
@@ -2421,7 +2421,7 @@ var EditorPanel = function EditorPanel(_ref) {
           onClick: function() { if (onShowHistory) onShowHistory(tab.path); },
           title: 'File History'
         },
-        React.createElement('i', { className: 'fas fa-history', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
+        React.createElement('i', { className: 'codicon codicon-history', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
         editorPrefs.toolbarLabels && React.createElement('span', { className: 'ide-toolbar-label' }, 'History')
       ),
       hasOutline && React.createElement(
@@ -2476,7 +2476,7 @@ var EditorPanel = function EditorPanel(_ref) {
           },
           title: isTestOutline ? 'Jump to Outline' : 'Jump to Method'
         },
-        React.createElement('i', { className: 'fas fa-list-ul', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
+        React.createElement('i', { className: 'codicon codicon-list-unordered', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
         editorPrefs.toolbarLabels && React.createElement('span', { className: 'ide-toolbar-label' }, isTestOutline ? 'Outline' : 'Methods')
       ),
       gitAvailable && React.createElement(
@@ -2486,7 +2486,7 @@ var EditorPanel = function EditorPanel(_ref) {
           onClick: function() { setIsBlameVisible(function(prev) { return !prev; }); },
           title: 'Toggle Git Blame'
         },
-        React.createElement('i', { className: 'fas fa-shoe-prints', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
+        React.createElement('i', { className: 'codicon codicon-person', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
         editorPrefs.toolbarLabels && React.createElement('span', { className: 'ide-toolbar-label' }, isBlameLoading ? 'Loading...' : 'Blame')
       ),
     ),
@@ -2494,7 +2494,7 @@ var EditorPanel = function EditorPanel(_ref) {
       'div', { className: 'mb-conflict-banner' },
       React.createElement(
         'span', { className: 'mb-conflict-count' },
-        React.createElement('i', { className: 'fas fa-code-merge' }),
+        React.createElement('i', { className: 'codicon codicon-git-merge' }),
         ' ',
         conflictCount,
         ' merge conflict',
@@ -2671,7 +2671,7 @@ var EditorPanel = function EditorPanel(_ref) {
               var visibility = null;
               var visibilityStartLine = null;
               var visibilityRows = [];
-              var icons = { method: 'fa-code', suite: 'fa-layer-group', test: 'fa-flask' };
+              var icons = { method: 'codicon-code', suite: 'codicon-layers', test: 'codicon-beaker' };
 
               function activateEntry(entry) {
                 setMethodsOpen(false);
@@ -2724,7 +2724,7 @@ var EditorPanel = function EditorPanel(_ref) {
                   },
                   React.createElement('span', { className: 'ide-methods-dropdown-line' }, entry.line),
                   React.createElement('i', {
-                    className: 'fas ' + (icons[entry.kind] || icons.method) + ' ide-outline-entry-icon',
+                    className: 'codicon ' + (icons[entry.kind] || icons.method) + ' ide-outline-entry-icon',
                     'aria-hidden': 'true'
                   }),
                   React.createElement('span', { className: 'ide-outline-entry-name' }, entry.name)

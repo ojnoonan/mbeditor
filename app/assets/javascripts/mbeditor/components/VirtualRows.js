@@ -77,7 +77,7 @@ VirtualRows.groupHeader = function groupHeader(opts, style) {
     title: opts.title || opts.label,
     onClick: opts.onToggle
   },
-    React.createElement('i', { className: 'fas fa-chevron-' + (opts.collapsed ? 'right' : 'down') + ' search-result-chevron' }),
+    React.createElement('i', { className: 'codicon codicon-chevron-' + (opts.collapsed ? 'right' : 'down') + ' search-result-chevron' }),
     React.createElement('span', { className: 'search-result-file-name' }, opts.label),
     opts.sub && React.createElement('span', { className: 'search-result-file-dir' }, opts.sub),
     React.createElement('span', { className: 'search-result-count' }, opts.count)

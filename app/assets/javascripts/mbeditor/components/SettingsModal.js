@@ -288,7 +288,7 @@ var SettingsModal = function SettingsModal(props) {
         }),
         React.createElement('button', {
           type: 'button', className: 'ide-settings-modal-close', title: 'Close', 'aria-label': 'Close settings', onClick: onClose
-        }, React.createElement('i', { className: 'fas fa-times', 'aria-hidden': 'true' }))
+        }, React.createElement('i', { className: 'codicon codicon-close', 'aria-hidden': 'true' }))
       ),
       React.createElement(
         'div', { className: 'ide-settings-modal-body' },
@@ -326,7 +326,7 @@ var SettingsModal = function SettingsModal(props) {
                         title: 'Open ' + props.rubocopConfigPath,
                         onClick: function() { props.onOpenRubocopConfig(); onClose(); }
                       },
-                      React.createElement('i', { className: 'fas fa-file-alt', style: { marginRight: 5 } }),
+                      React.createElement('i', { className: 'codicon codicon-file-text', style: { marginRight: 5 } }),
                       props.rubocopConfigPath
                     )
                   )
@@ -343,7 +343,7 @@ var SettingsModal = function SettingsModal(props) {
               title: 'Restore every editor preference on this page to its default',
               onClick: props.onReset
             },
-            React.createElement('i', { className: 'fas fa-undo', style: { marginRight: 6 } }),
+            React.createElement('i', { className: 'codicon codicon-discard', style: { marginRight: 6 } }),
             'Reset to defaults'
           )
         )

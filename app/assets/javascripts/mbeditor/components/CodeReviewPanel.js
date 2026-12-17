@@ -54,14 +54,14 @@ var CodeReviewPanel = function CodeReviewPanel(_ref) {
       React.createElement(
         'div',
         { className: 'ide-code-review-title' },
-        React.createElement('i', { className: 'fas fa-clipboard-check' }),
+        React.createElement('i', { className: 'codicon codicon-checklist' }),
         ' Code Review: ',
         gitInfo ? gitInfo.branch : 'Unknown Branch'
       ),
       React.createElement(
         'button',
         { className: 'ide-icon-btn', onClick: onClose, title: 'Close Review' },
-        React.createElement('i', { className: 'fas fa-times' })
+        React.createElement('i', { className: 'codicon codicon-close' })
       )
     ),
     React.createElement(
