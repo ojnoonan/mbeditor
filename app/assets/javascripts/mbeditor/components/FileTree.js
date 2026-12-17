@@ -795,7 +795,7 @@ var FileTree = function FileTree(_ref) {
           React.createElement(
             'div', { className: 'tree-item-icon' },
             isFolder
-              ? React.createElement('i', { className: 'codicon codicon-folder' + (isExpanded ? '-open' : '') + ' tree-folder-icon' })
+              ? React.createElement('i', { className: 'codicon codicon-folder' + (isExpanded ? '-opened' : '') + ' tree-folder-icon' })
               : React.createElement('i', { className: window.getFileIcon(node.name) + ' tree-file-icon' })
           ),
           React.createElement(

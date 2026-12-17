@@ -472,17 +472,6 @@ html, body, #mbeditor-root {
 .tree-file-icon   { color: #78b4e0; }
 .tree-item-name   { flex: 1; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
 
-/* ── Custom File Icons ───────────────────────────────────── */
-.ruby-icon { color: #f26262 !important; }
-.react-icon { color: #61dafb !important; }
-.js-icon { color: #f7df1e !important; }
-.erb-icon, .html-icon { color: #e34c26 !important; }
-.css-icon { color: #264de4 !important; }
-.image-icon { color: #7cc6ff !important; }
-.json-icon { color: #cbcb41 !important; }
-.md-icon { color: #87b9ff !important; }
-.yml-icon { color: #cb171e !important; }
-
 /* ── Main Editor Area ────────────────────────────────────── */
 /* Editor column: the split panes on top, any open bottom drawers beneath. */
 .ide-center-column {
@@ -3027,10 +3016,6 @@ dialog.mb-dialog-top::backdrop { background: rgba(0, 0, 0, 0.35); }
   text-align: center;
   line-height: 1.6;
 }
-
-.typescript-icon { color: #3178c6 !important; }
-.shell-icon { color: var(--ide-success) !important; }
-.pdf-icon { color: var(--ide-danger) !important; }
 
 /* ── Scrollbars ────────────────────────────────────────────── */
 /* Standard properties. scrollbar-color inherits, so :root colours every
