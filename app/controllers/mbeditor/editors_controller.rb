@@ -435,17 +435,9 @@ module Mbeditor
 
     # POST /mbeditor/ai_queue — JSON { queue: [{ name, patch, status, appliedAt?, round? }] }
     def save_ai_queue
-      raw = params.to_unsafe_h[:queue]
-      unless raw.is_a?(Array) && raw.all?(Hash)
-        return render json: { error: "queue must be an array of objects" }, status: :unprocessable_content
-      end
+      entries = ai_queue_entries(params.to_unsafe_h[:queue])
+      return render json: { error: "queue must be an array of objects" }, status: :unprocessable_content unless entries
 
-      entries = raw.first(EditorStateService::AI_QUEUE_MAX_ENTRIES).map do |e|
-        entry = %w[name patch status].to_h { |k| [k, e[k].is_a?(String) ? e[k] : ""] }
-        entry["appliedAt"] = e["appliedAt"] if e["appliedAt"].is_a?(String)
-        entry["round"] = e["round"] if e["round"].is_a?(String)
-        entry
-      end
       editor_state_service.write_ai_queue(entries)
       learn_queued_patches(entries)
       render json: { ok: true }
@@ -460,21 +452,45 @@ module Mbeditor
 
     # POST /mbeditor/ai_thread — JSON { rounds: [{ id, task, refs, createdAt?, bundleName? }] }
     def save_ai_thread
-      raw = params.to_unsafe_h[:rounds]
-      unless raw.is_a?(Array) && raw.all?(Hash)
-        return render json: { error: "rounds must be an array of objects" }, status: :unprocessable_content
-      end
+      rounds = ai_thread_rounds(params.to_unsafe_h[:rounds])
+      return render json: { error: "rounds must be an array of objects" }, status: :unprocessable_content unless rounds
 
-      rounds = raw.first(EditorStateService::AI_THREAD_MAX_ROUNDS).map do |r|
-        round = %w[id task].to_h { |k| [k, r[k].is_a?(String) ? r[k] : ""] }
-        %w[createdAt bundleName].each { |k| round[k] = r[k] if r[k].is_a?(String) }
-        round["refs"] = Array(r["refs"]).filter_map { |ref| ai_ref(ref) }
-        round
-      end
       editor_state_service.write_ai_thread(rounds)
       render json: { ok: true }
     rescue EditorStateService::PayloadTooLargeError
       render json: { error: "Thread too large" }, status: :content_too_large
+    end
+
+    # GET /mbeditor/ai_threads — archived threads for the current git branch, newest first.
+    def ai_threads
+      render json: { threads: editor_state_service.list_ai_threads(ai_branch) }
+    end
+
+    # POST /mbeditor/ai_threads — JSON { rounds, queue }: archives the current thread under the current branch.
+    def archive_ai_thread
+      rounds, queue = ai_thread_params
+      return render json: { error: "rounds and queue must be arrays of objects" }, status: :unprocessable_content unless rounds && queue
+
+      editor_state_service.archive_ai_thread(ai_branch, rounds, queue)
+      render json: { ok: true }
+    rescue EditorStateService::PayloadTooLargeError
+      render json: { error: "Thread archive too large" }, status: :content_too_large
+    end
+
+    # POST /mbeditor/ai_threads/:id/restore — JSON { rounds, queue } (the current thread, archived first);
+    # responds with the restored thread's { rounds, queue }.
+    def restore_ai_thread
+      rounds, queue = ai_thread_params
+      return render json: { error: "rounds and queue must be arrays of objects" }, status: :unprocessable_content unless rounds && queue
+      return render json: { error: "Invalid thread id" }, status: :not_found unless params[:id].to_s.match?(/\A\h{16}\z/)
+
+      thread = editor_state_service.take_ai_thread(params[:id]) # before archiving, which may drop the oldest
+      return render json: { error: "Thread not found" }, status: :not_found unless thread
+
+      editor_state_service.archive_ai_thread(ai_branch, rounds, queue)
+      render json: { rounds: thread["rounds"], queue: thread["queue"] }
+    rescue EditorStateService::PayloadTooLargeError
+      render json: { error: "Thread archive too large" }, status: :content_too_large
     end
 
     # GET /mbeditor/ai_prompt — the editable guidance part of the AI prompt.
@@ -1443,6 +1459,39 @@ module Mbeditor
     end
 
     private
+
+    def ai_branch
+      GitService.current_branch(workspace_root.to_s) || ""
+    end
+
+    def ai_thread_params
+      body = params.to_unsafe_h
+      [ai_thread_rounds(body[:rounds]), ai_queue_entries(body[:queue])]
+    end
+
+    # Sanitised rounds, or nil when the input is not an array of objects.
+    def ai_thread_rounds(raw)
+      return unless raw.is_a?(Array) && raw.all?(Hash)
+
+      raw.first(EditorStateService::AI_THREAD_MAX_ROUNDS).map do |r|
+        round = %w[id task].to_h { |k| [k, r[k].is_a?(String) ? r[k] : ""] }
+        %w[createdAt bundleName].each { |k| round[k] = r[k] if r[k].is_a?(String) }
+        round["refs"] = Array(r["refs"]).filter_map { |ref| ai_ref(ref) }
+        round
+      end
+    end
+
+    # Sanitised queue entries, or nil when the input is not an array of objects.
+    def ai_queue_entries(raw)
+      return unless raw.is_a?(Array) && raw.all?(Hash)
+
+      raw.first(EditorStateService::AI_QUEUE_MAX_ENTRIES).map do |e|
+        entry = %w[name patch status].to_h { |k| [k, e[k].is_a?(String) ? e[k] : ""] }
+        entry["appliedAt"] = e["appliedAt"] if e["appliedAt"].is_a?(String)
+        entry["round"] = e["round"] if e["round"].is_a?(String)
+        entry
+      end
+    end
 
     # react-manifest-rails' component => bundle map. A missing, stale or broken
     # gem only costs the bundle names, never the endpoint.

@@ -191,6 +191,30 @@ module Mbeditor
         end
       end
     end
+    test "archived AI threads are filed per branch, capped, and taken once" do
+      Dir.mktmpdir do |dir|
+        service = EditorStateService.new(Pathname.new(dir))
+        round = ->(task) { [{ "id" => "r", "task" => task, "refs" => [] }] }
+        service.archive_ai_thread("main", [], [])
+        assert_equal [], service.list_ai_threads("main")
+
+        (EditorStateService::AI_THREADS_PER_BRANCH + 1).times { |i| service.archive_ai_thread("main", round.call("t#{i}"), []) }
+        service.archive_ai_thread("other", round.call("x" * 100), [{ "name" => "n" }])
+        listed = service.list_ai_threads("main")
+        assert_equal EditorStateService::AI_THREADS_PER_BRANCH, listed.size
+        assert_equal "t#{EditorStateService::AI_THREADS_PER_BRANCH}", listed.first["title"]
+        assert_equal "t1", listed.last["title"]
+        assert_equal 1, listed.first["rounds"]
+
+        other = service.list_ai_threads("other").first
+        assert_equal 80, other["title"].size
+        taken = service.take_ai_thread(other["id"])
+        assert_equal [{ "name" => "n" }], taken["queue"]
+        assert_nil service.take_ai_thread(other["id"])
+        assert_equal [], service.list_ai_threads("other")
+      end
+    end
+
     test "STATE_MAX_BYTES is defined on the service class" do
       assert_equal 1 * 1024 * 1024, EditorStateService::STATE_MAX_BYTES
     end

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The AI panel keeps a per-branch thread history: New thread archives the current
+  thread under the git branch, and the history button lists and restores earlier ones
 - `/mbeditor?file=<path>&line=<n>&column=<n>` opens a file at a line. Pages of
   the host app can ask an editor that is already open to do the same over the
   `mbeditor` BroadcastChannel, and `Mbeditor.file_url(path, line:, column:)`
