@@ -4151,6 +4151,10 @@ var MbeditorApp = function MbeditorApp() {
     });
   };
 
+  // The git and AI panels share the right-hand side: opening either closes the other.
+  useEffect(function () { if (state.isAiPanelVisible) setShowGitPanel(false); }, [state.isAiPanelVisible]);
+  useEffect(function () { if (showGitPanel && EditorStore.getState().isAiPanelVisible) EditorStore.setState({ isAiPanelVisible: false }); }, [showGitPanel]);
+
   var toggleLogPanel = function toggleLogPanel() {
     setShowLogPanel(function (prev) { return !prev; });
   };

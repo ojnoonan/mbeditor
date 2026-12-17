@@ -149,6 +149,17 @@ module Mbeditor
       assert_no_selector ".prv", wait: 10
     end
 
+    test "the git and AI panels close each other" do
+      system("git", "-C", @workspace, "init", "-q", "-b", "main", exception: true)
+      system("git", "-C", @workspace, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init", exception: true)
+      open_panel
+      find("button[title*='the git panel']").click
+      assert_no_selector ".ai-panel"
+      find(".statusbar-btn[title^='AI panel']").click
+      assert_selector ".ai-panel"
+      assert_selector "button[title^='Show the git panel']"
+    end
+
     test "the ticked export files survive a reload" do
       open_panel
       find(".ai-panel-header button[title='Files in the bundle']").click
