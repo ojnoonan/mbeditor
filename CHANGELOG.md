@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `/mbeditor?file=<path>&line=<n>&column=<n>` opens a file at a line. Pages of
+  the host app can ask an editor that is already open to do the same over the
+  `mbeditor` BroadcastChannel, and `Mbeditor.file_url(path, line:, column:)`
+  builds the link. react-manifest-rails' error panel uses all three
+
 ## [0.15.3] - 2026-12-04
 
 ### Fixed
