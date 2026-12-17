@@ -18,6 +18,10 @@ var SETTINGS_ROWS = [
     ['dracula', 'Dracula'], ['night-owl', 'Night Owl'], ['monokai', 'Monokai'], ['nord', 'Nord'],
     ['github-dark', 'GitHub Dark'], ['tomorrow-night', 'Tomorrow Night'], ['github-light', 'GitHub Light']
   ] },
+  { key: 'lineHighlightColor', type: 'color', label: 'Line highlight colour', title: 'Current-line highlight. Reset to use the theme colour' },
+  { key: 'selectionColor', type: 'color', label: 'Selection colour', title: 'Selected text background. Reset to use the theme colour' },
+  { key: 'wordHighlightColor', type: 'color', label: 'Word occurrences colour', title: 'Other occurrences of the word under the cursor (applied semi-transparent). Reset to use the theme colour' },
+  { key: 'findMatchColor', type: 'color', label: 'Find match colour', title: 'Find and search matches (applied semi-transparent). Reset to use the theme colour' },
   { key: 'glass', type: 'checkbox', label: 'Liquid Glass chrome', title: 'Translucent, blurred panels layered over the current theme. Monaco stays solid' },
   { key: 'fontSize', type: 'number', label: 'Font size', title: 'Editor font size in pixels (8–32)', min: 8, max: 32, step: 1, def: 13 },
   { key: 'fontFamily', type: 'text', label: 'Font family', title: 'Font stack used in the editor — the first font available on your system is used', def: "'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace" },
@@ -32,7 +36,7 @@ var SETTINGS_ROWS = [
   { key: 'wordWrap', type: 'select', label: 'Word wrap', title: 'How long lines are handled — Off: scroll horizontally, On: wrap at viewport width, Column: wrap at a fixed column', def: 'off', options: [
     ['off', 'Off'], ['on', 'On'], ['wordWrapColumn', 'Column']
   ] },
-  { key: 'aiDiffWrap', type: 'checkbox', label: 'Wrap AI diff preview', title: 'Wrap long lines in the Apply diff preview instead of scrolling sideways' },
+  { key: 'aiDiffWrap', type: 'checkbox', label: 'Wrap AI patch review', title: 'Wrap long lines in the AI patch review tab instead of scrolling sideways' },
   { key: 'lineNumbers', type: 'select', label: 'Line numbers', title: 'Show line numbers in the gutter — On, Off, or Relative (useful with Vim mode)', def: 'on', options: [
     ['on', 'On'], ['off', 'Off'], ['relative', 'Relative']
   ] },
@@ -107,7 +111,7 @@ var SETTINGS_ROWS = [
 
   { header: 'AI export' },
   { key: 'rememberAiSelection', type: 'checkbox', label: 'Remember AI export selection', title: 'Save the ticked folders and files of Export project for AI in this project. Off: every export starts from the Rails defaults', def: true },
-  { key: 'aiAutoCloseAfterApply', type: 'checkbox', label: 'Close AI dialog after applying a diff', title: 'On: the dialog closes once a diff is applied. Off: it stays open so the next diff can be pasted', def: false },
+  { key: 'aiAutoCloseAfterApply', type: 'checkbox', label: 'Close AI panel after applying a diff', title: 'On: the panel closes once a diff is applied. Off: it stays open so the next diff can be pasted', def: false },
 
   { header: 'RuboCop' },
   { key: 'rubocopLintEnabled', type: 'checkbox', label: 'Enable RuboCop linting', title: 'Run RuboCop in the background and show lint warnings/errors as markers in the editor gutter', def: true },
@@ -201,6 +205,18 @@ function renderSettingsRow(desc, editorPrefs, setEditorPrefs) {
       value: raw || desc.def,
       onChange: function(e) { set(e.target.value); }
     });
+  } else if (desc.type === 'color') {
+    control = React.createElement('span', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+      React.createElement('input', {
+        type: 'color',
+        style: { width: 44, height: 26, padding: 2, flex: 'none' },
+        value: /^#[0-9a-f]{6}$/i.test(raw || '') ? raw : '#808080',
+        onChange: function(e) { set(e.target.value); }
+      }),
+      raw ? React.createElement('button', {
+        type: 'button', className: 'ide-settings-reset-btn', style: { marginTop: 0 }, onClick: function() { set(''); }
+      }, 'Reset') : null
+    );
   } else {
     return null;
   }
@@ -272,7 +288,7 @@ var SettingsModal = function SettingsModal(props) {
         }),
         React.createElement('button', {
           type: 'button', className: 'ide-settings-modal-close', title: 'Close', 'aria-label': 'Close settings', onClick: onClose
-        }, React.createElement('i', { className: 'fas fa-times', 'aria-hidden': 'true' }))
+        }, React.createElement('i', { className: 'codicon codicon-close', 'aria-hidden': 'true' }))
       ),
       React.createElement(
         'div', { className: 'ide-settings-modal-body' },
@@ -310,7 +326,7 @@ var SettingsModal = function SettingsModal(props) {
                         title: 'Open ' + props.rubocopConfigPath,
                         onClick: function() { props.onOpenRubocopConfig(); onClose(); }
                       },
-                      React.createElement('i', { className: 'fas fa-file-alt', style: { marginRight: 5 } }),
+                      React.createElement('i', { className: 'codicon codicon-file-text', style: { marginRight: 5 } }),
                       props.rubocopConfigPath
                     )
                   )
@@ -327,7 +343,7 @@ var SettingsModal = function SettingsModal(props) {
               title: 'Restore every editor preference on this page to its default',
               onClick: props.onReset
             },
-            React.createElement('i', { className: 'fas fa-undo', style: { marginRight: 6 } }),
+            React.createElement('i', { className: 'codicon codicon-discard', style: { marginRight: 6 } }),
             'Reset to defaults'
           )
         )

@@ -219,16 +219,19 @@ module Mbeditor
     # Generated, not editable: the steps that keep patches applying live here so
     # an old or edited prompt file can never lose them.
     PROTOCOL = <<~'TEXT'.chomp + "\n#{DIFF_RULES}"
-      Protocol (generated; it wins over anything conflicting below). Work in ./project:
-      1. At the start of every turn, if `git -C project status --porcelain` prints anything, those edits were already delivered: commit them (step 4's commit command) before anything else.
-      2. Search with the helper (`defs`, `uses`, `tests_for`, `refs`, `show`) and `rg -n` inside ./project (`git -C project grep -n` if rg is missing). Never `grep -r`, never print whole files, read windows of at most ~80 lines.
-      3. Edit the files in ./project.
-      4. If `git -C project status --porcelain` prints nothing, write no patch and reply "no changes". Otherwise commit: `git -C project add -A && git -C project -c user.name=bundle -c user.email=bundle@example.invalid commit -qm reply`, then write the patch: `git -C project diff --full-index HEAD~1 HEAD > /mnt/data/mbeditor-N.patch` (N = 1, 2, 3 ... one per reply in this chat). Check it: `git -C project apply --check -R /mnt/data/mbeditor-N.patch`. If that fails, fix the files, amend the commit and write the patch again.
-      5. Deliver only the patch, never replacement or whole files, a zip, or file contents. Always save it as /mnt/data/mbeditor-N.patch and give it as a download. Never retype or paste a patch in chat: retyping changes whitespace and breaks it.
-      6. Each patch holds only the changes since the previous reply. When N > 1, say "apply after mbeditor-(N-1).patch".
-      7. If I say a patch failed, ask me for the error the editor showed. Ask for a fresh bundle only if it says it does not know the base or there is a conflict. Never hand-edit a diff.
-      8. If ./project or the uploaded bundle is no longer available to you (for example the sandbox reset), stop and ask me to re-upload it. Never guess file contents.
-      9. Rerunning the snippet is harmless: ./project is kept unless the upload is new.
+      Protocol (generated; it wins over anything conflicting below). ./project is your own private copy, inside your own sandbox. Work only there.
+      1. Git: run only the exact git commands in this Protocol, only inside ./project. Never checkout, switch, branch, fetch, pull, clone, reset or stash, and never touch any other repository. A branch name given to you is information only.
+      2. Before your first edit in this chat, read the root .md files and docs/ in ./project (AGENTS.md, CLAUDE.md, README, docs/**/*.md) and follow their conventions. Read the code you will change, and reuse its existing patterns.
+      3. At the start of every turn, if `git -C project status --porcelain` prints anything, those edits were already delivered: commit them (step 6's commit command) before anything else.
+      4. Search with the helper (`defs`, `uses`, `tests_for`, `refs`, `show`) and `rg -n` inside ./project (`git -C project grep -n` if rg is missing). Never `grep -r`, never print whole files, read windows of at most ~80 lines.
+      5. Edit the files in ./project. Deliver the complete change for the whole task, tests included, in one patch in one reply, however big. Never a plan, phases, a partial patch, or "shall I continue": you already have every file you need. Only if the task is genuinely ambiguous, ask one short question before editing.
+      6. If `git -C project status --porcelain` prints nothing, write no patch and reply "no changes". Otherwise commit: `git -C project add -A && git -C project -c user.name=bundle -c user.email=bundle@example.invalid commit -qm reply`, then write the patch: `git -C project diff --full-index HEAD~1 HEAD > /mnt/data/mbeditor-N.patch` (N = 1, 2, 3 ... one per reply in this chat). Check it: `git -C project apply --check -R /mnt/data/mbeditor-N.patch`. If that fails, fix the files, amend the commit and write the patch again.
+      7. Deliver only the patch, never replacement or whole files, a zip, or file contents. Always save it as /mnt/data/mbeditor-N.patch and give it as a download. Never retype or paste a patch in chat: retyping changes whitespace and breaks it.
+      8. Each patch holds only the changes since the previous reply. When N > 1, say "apply after mbeditor-(N-1).patch".
+      9. If I say a patch failed, ask me for the error the editor showed. Ask for a fresh bundle only if it says it does not know the base or there is a conflict. Never hand-edit a diff.
+      10. If ./project or the uploaded bundle is no longer available to you (for example the sandbox reset), stop and ask me to re-upload it. Never guess file contents.
+      11. Rerunning the snippet is harmless: ./project is kept unless the upload is new.
+      12. Long chats drift: reread this Protocol before each patch, and make each patch with step 6's commands, never from memory. If I say a patch was not applied, `git -C project revert --no-edit` its commit first. After ~10 patches, suggest a new chat with a fresh bundle.
     TEXT
 
     STOP = "STOP. Do not read, open, print or summarise this file. " \
@@ -248,12 +251,11 @@ module Mbeditor
     DEFAULT_INSTRUCTIONS = <<~'TEXT'.chomp
       Guidance:
       - Before editing anything, find how it is actually used: run `uses()` on the file, component or partial and trace from the entry point (routes, layout, the page that renders it). With no static references it may be dead, but only after checking routes.rb, layouts, application.js `require_tree` and collection renders: then edit the live one instead and tell me about the dead one in one bullet.
-      - Find tests with `tests_for()` for every file you change and update them in the same patch. If none exist, list the tests you would add (file path and case names) in your reply bullets and do not write them unless asked.
+      - Find tests with `tests_for()` for every file you change. Update or add backend (Ruby) tests in the same patch, in the style of the existing ones. Never write frontend tests (JS/JSX/TS, system or browser tests); run existing ones only if you can.
       - Write the least code that works: does it need to exist, reuse what the codebase already has, then stdlib, a native platform feature, an existing dependency, one line, and only then new code. No new abstractions, dependencies or files unless needed. Prefer deleting to adding. Fix the root cause, not the symptom: grep every caller of a function before changing it.
       - Change only what the task asks. No unrelated refactors, renames or reformatting.
-      - If the task is ambiguous, ask one short question before editing.
       - Be fast: batch searches in one cell, use the helper instead of repeated greps, and stop searching once you have the live usage.
-      - Reply format: the patch (pasted or downloaded, per step 5), then at most 3 one-line bullets (tests updated, tests suggested, dead code found, anything I must know). No restating the task, no walkthrough, no summary, no pasted code outside the patch.
+      - Reply format: the patch (per step 7), then at most 3 one-line bullets (tests updated, dead code found, anything I must know). No restating the task, no walkthrough, no summary, no pasted code outside the patch.
     TEXT
 
     # Exactly what every earlier release seeded into LEGACY_PROMPT_FILE. Text
@@ -388,7 +390,7 @@ module Mbeditor
       name = GitService.current_branch(@root)
       return "" if name.blank? || name == "HEAD"
 
-      "Branch: `#{name}`. Do all work for this branch. Never create, switch to, or develop on another branch without asking me first.\n\n"
+      "Branch: `#{name}`. Information only: your ./project is a private copy in your own sandbox. Never check out or switch to this branch.\n\n"
     end
 
     # Sorted, de-duplicated walk split into [text entries, skipped entries].

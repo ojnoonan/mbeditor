@@ -24,7 +24,7 @@ module Mbeditor
     test "boot_js wires every Monaco worker label" do
       js = boot_js
 
-      %w[editor.worker.js json.worker.js css.worker.js html.worker.js ts.worker.js].each do |worker|
+      %w[editor.worker.js json.worker.js css.worker.js html.worker.js ts.worker.js yaml.worker.js].each do |worker|
         assert_includes js, worker
       end
     end
@@ -34,6 +34,7 @@ module Mbeditor
 
       assert_includes js, %(monacoScript.src = "/mbeditor/monaco-editor/monaco.js";)
       assert_includes js, %(s.src = "/mbeditor/monaco-editor/monaco-vim.js";)
+      assert_includes js, %(s.src = "/mbeditor/monaco-editor/openapi.js";)
       assert_includes js, %(appScript.src = "/mbeditor/assets/mbeditor/application.js";)
       assert_includes js, %(var prettierScripts = ["/mbeditor/assets/prettier-standalone.js"];)
     end
@@ -72,16 +73,15 @@ module Mbeditor
       assert_includes html, "window._monacoVimPromise = null;"
     end
 
-    # Sprockets serves at /assets, not under the engine mount, so a prefixed
-    # asset URL 404s and the fallback shell renders without CSS or JS. Only the
-    # engine-served /monaco-editor URLs carry the mount prefix.
-    test "the fallback shell points asset URLs at Sprockets, not the engine mount" do
+    # Every asset is engine-served, so every URL carries the mount prefix; an
+    # unprefixed /assets URL belongs to the host's pipeline and 404s.
+    test "the fallback shell points asset URLs at the engine mount" do
       html = Mbeditor::Rack::HandlePendingMigrations.new(nil).send(:editor_shell_html, BASE)
 
-      refute_includes html, "#{BASE}/assets/"
-      assert_includes html, %(href="/assets/mbeditor/application.css")
-      assert_includes html, %(appScript.src = "/assets/mbeditor/application.js";)
-      assert_includes html, %(var prettierScripts = ["/assets/prettier-standalone.js")
+      refute_match %r{"/assets/}, html
+      assert_includes html, %(href="#{BASE}/assets/mbeditor/application.css")
+      assert_includes html, %(appScript.src = "#{BASE}/assets/mbeditor/application.js";)
+      assert_includes html, %(var prettierScripts = ["#{BASE}/assets/prettier-standalone.js")
       assert_includes html, "#{BASE}/monaco-editor/monaco.css"
     end
   end

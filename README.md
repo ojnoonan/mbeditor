@@ -474,7 +474,9 @@ git walk every ignored tree and will be slow without ripgrep.
 
 ## Asset Pipeline
 
-Mbeditor requires **Sprockets** (`sprockets-rails >= 3.4`). Host apps using **Propshaft** as their asset pipeline are not supported — the engine depends on Sprockets directives to load its JavaScript and CSS assets.
+None required. The engine serves its own JavaScript, CSS and fonts under its mount (`/mbeditor/assets/...`), so it works the same in a host on Sprockets, on Propshaft (the Rails 8 default), or with no asset pipeline at all. Nothing is added to the host's `config.assets.precompile`.
+
+Supported: Rails 7.1 to 8.x on Ruby 3.0 and up, within each Rails version's own Ruby floor (Rails 7.2 needs Ruby 3.1, Rails 8 needs Ruby 3.2).
 
 ## Development
 
@@ -489,7 +491,7 @@ Then visit http://localhost:3000/mbeditor.
 ### Vendored JavaScript (no consumer build step)
 
 All third-party JS is **prebuilt and committed** under `vendor/assets/javascripts/`
-and served as-is by Sprockets. Installing the gem needs **zero JS tooling** — no
+and served as-is by the engine. Installing the gem needs **zero JS tooling** — no
 Node, npm, or bundler — which is the contract recorded in
 [ADR-0001](docs/adr/0001-no-frontend-build-step.md). `package.json` exists only as
 a dependency manifest for `npm audit`.

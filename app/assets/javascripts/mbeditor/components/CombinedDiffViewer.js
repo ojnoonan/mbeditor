@@ -26,7 +26,7 @@ var CombinedDiffViewer = function CombinedDiffViewer(_ref) {
     return React.createElement(
       'div',
       { className: 'combined-diff-viewer combined-diff-empty' },
-      React.createElement('i', { className: 'fas fa-check-circle', style: { marginRight: 8, color: '#89d185' } }),
+      React.createElement('i', { className: 'codicon codicon-pass', style: { marginRight: 8, color: '#89d185' } }),
       'No changes.'
     );
   }
@@ -59,7 +59,7 @@ var CombinedDiffViewer = function CombinedDiffViewer(_ref) {
     return React.createElement(
       'div',
       { className: 'combined-diff-viewer combined-diff-empty' },
-      React.createElement('i', { className: 'fas fa-info-circle', style: { marginRight: 8 } }),
+      React.createElement('i', { className: 'codicon codicon-info', style: { marginRight: 8 } }),
       message || 'No changes.'
     );
   }
@@ -122,9 +122,9 @@ var CombinedDiffViewer = function CombinedDiffViewer(_ref) {
           }
         },
         React.createElement('i', {
-          className: 'fas ' + (isCollapsed ? 'fa-chevron-right' : 'fa-chevron-down') + ' cdiff-chevron'
+          className: 'codicon ' + (isCollapsed ? 'codicon-chevron-right' : 'codicon-chevron-down') + ' cdiff-chevron'
         }),
-        React.createElement('i', { className: 'fas fa-file-code cdiff-file-icon' }),
+        React.createElement('i', { className: 'codicon codicon-file-code cdiff-file-icon' }),
         React.createElement('span', { className: 'cdiff-file-name' }, fileName),
         fileDir ? React.createElement('span', { className: 'cdiff-file-dir' }, fileDir) : null
       ),
@@ -143,7 +143,7 @@ var CombinedDiffViewer = function CombinedDiffViewer(_ref) {
     React.createElement(
       'div',
       { className: 'combined-diff-toolbar' },
-      React.createElement('i', { className: 'fas fa-exchange-alt', style: { color: '#569cd6', marginRight: 8 } }),
+      React.createElement('i', { className: 'codicon codicon-arrow-swap', style: { color: '#569cd6', marginRight: 8 } }),
       React.createElement('span', { className: 'combined-diff-label' }, label || 'All Changes'),
       React.createElement('span', { className: 'combined-diff-file-count' }, segments.length + ' file' + (segments.length === 1 ? '' : 's'))
     ),

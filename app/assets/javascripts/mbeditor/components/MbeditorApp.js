@@ -127,6 +127,10 @@ var DEFAULT_EDITOR_PREFS = {
   lineNumbers: 'on',
   renderWhitespace: 'none',
   whitespaceHighContrast: false,
+  lineHighlightColor: '',
+  selectionColor: '',
+  wordHighlightColor: '',
+  findMatchColor: '',
   indentRainbow: false,
   scrollBeyondLastLine: false,
   minimap: false,
@@ -375,7 +379,7 @@ function FileReloadBanner(_ref) {
         'div', { key: r.paneId + ':' + r.tabId, className: 'mb-file-reload-item' },
         React.createElement(
           'span', { className: 'mb-file-reload-msg' },
-          React.createElement('i', { className: 'fas fa-sync-alt' }),
+          React.createElement('i', { className: 'codicon codicon-sync' }),
           '  ',
           React.createElement('strong', null, r.name),
           '  was updated externally'
@@ -622,9 +626,6 @@ var MbeditorApp = function MbeditorApp() {
   var setImportConflict = _useStateImportConflict[1];
 
   // { initialFolder } while the upload dialog is open, null otherwise.
-  var _useStateAiModal = useState(false);
-  var showAiModal = _useStateAiModal[0];
-  var setShowAiModal = _useStateAiModal[1];
   var _useStateImportDialog = useState(null);
   var importDialog = _useStateImportDialog[0];
   var setImportDialog = _useStateImportDialog[1];
@@ -1070,6 +1071,12 @@ var MbeditorApp = function MbeditorApp() {
   var showModelGraphView = _useStateMGV[0];
   var setShowModelGraphView = _useStateMGV[1];
 
+  // Same kind of view as the model graph, but the AI panel stays beside it:
+  // picking an element adds a reference there.
+  var _useStateLSV = useState(false);
+  var showLiveSiteView = _useStateLSV[0];
+  var setShowLiveSiteView = _useStateLSV[1];
+
   var _useStateSB = useState(false);
   var isSwitchingBranch = _useStateSB[0];
   var setIsSwitchingBranch = _useStateSB[1];
@@ -1315,8 +1322,11 @@ var MbeditorApp = function MbeditorApp() {
       applyMarkersForTab(tab.id, nextMarkers);
 
       return res;
-    })["catch"](function () {
+    })["catch"](function (err) {
       _recErr('LINT');
+      // 503: the server turned it away because the linter was busy. Ask again
+      // once the debounce settles, or the last edit keeps stale markers.
+      if (err && err.response && err.response.status === 503) _debouncedAutoLint(tab);
       return null;
     });
   };
@@ -1591,7 +1601,7 @@ var MbeditorApp = function MbeditorApp() {
           return {
             id: p.id,
             activeTabId: p.activeTabId,
-            tabs: p.tabs.filter(function (t) { return !t.isCombinedDiff && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
+            tabs: p.tabs.filter(function (t) { return !t.isCombinedDiff && !t.isPatchReview && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
               return {
                 id: t.id, path: t.path, name: t.name, dirty: t.dirty, viewState: t.viewState,
                 isPreview: !!t.isPreview, previewFor: t.previewFor || null,
@@ -2604,7 +2614,7 @@ var MbeditorApp = function MbeditorApp() {
         return {
           id: p.id,
           activeTabId: p.activeTabId,
-          tabs: p.tabs.filter(function(t) { return !t.isCombinedDiff && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
+          tabs: p.tabs.filter(function(t) { return !t.isCombinedDiff && !t.isPatchReview && !t.isCombinedView && !t.isUntitled && !t.isDbObject; }).map(function (t) {
             return {
               id: t.id,
               path: t.path,
@@ -2648,9 +2658,9 @@ var MbeditorApp = function MbeditorApp() {
   // stays Monaco's default 'vs' and paints light-theme tokens on dark chrome.
   useEffect(function() {
     if (!monacoReady) return;
-    window.MBEDITOR_setWhitespaceContrast(editorPrefs.whitespaceHighContrast === true);
+    window.MBEDITOR_applyThemeColors(editorPrefs);
     window.monaco.editor.setTheme(editorPrefs.theme || 'vs-dark');
-  }, [monacoReady, editorPrefs.theme, editorPrefs.whitespaceHighContrast]);
+  }, [monacoReady, editorPrefs.theme, editorPrefs.whitespaceHighContrast, editorPrefs.lineHighlightColor, editorPrefs.selectionColor, editorPrefs.wordHighlightColor, editorPrefs.findMatchColor]);
 
   useEffect(function() {
     EditorStore.setState({ editorPrefs: editorPrefs });
@@ -2859,6 +2869,10 @@ var MbeditorApp = function MbeditorApp() {
   var activeTab = focusedPane && focusedPane.tabs.find(function (t) {
     return t.id === focusedPane.activeTabId;
   });
+
+  // Opening or switching to a file brings the editor back from the Live site.
+  var activeTabId = activeTab ? activeTab.id : null;
+  useEffect(function () { setShowLiveSiteView(false); }, [activeTabId]);
 
   // ── Collaboration presence (slice 7) ──────────────────────────────────────
   // Only real, openable files belong in presence — virtual tabs (diffs, previews,
@@ -4458,6 +4472,9 @@ var MbeditorApp = function MbeditorApp() {
     if (action === 'rename') {
       handleRenamePath(node);return;
     }
+    if (action === 'duplicate' && node) {
+      handleDuplicateFile(node);return;
+    }
     if (action === 'delete') {
       handleDeletePath(node);return;
     }
@@ -4524,6 +4541,7 @@ var MbeditorApp = function MbeditorApp() {
     // and needs the width. There is no sidebar half to show, so it toggles
     // instead of behaving like the other sidebar tabs.
     if (tab === 'models') {
+      setShowLiveSiteView(false);
       setShowModelGraphView(function (prev) {
         var next = !prev;
         if (next) loadModelGraph(false);
@@ -4758,6 +4776,38 @@ var MbeditorApp = function MbeditorApp() {
 
   var handleCreateCancel = function handleCreateCancel() {
     return setPendingCreate(null);
+  };
+
+  // "name copy.ext", then "name copy 2.ext", ... as VS Code names them.
+  var handleDuplicateFile = function handleDuplicateFile(node) {
+    var slash = node.path.lastIndexOf('/');
+    var dir = slash >= 0 ? node.path.slice(0, slash + 1) : '';
+    var dot = node.name.lastIndexOf('.');
+    var stem = dot > 0 ? node.name.slice(0, dot) : node.name;
+    var ext = dot > 0 ? node.name.slice(dot) : '';
+    var attempt = function (n) {
+      var path = dir + stem + ' copy' + (n > 1 ? ' ' + n : '') + ext;
+      return FileService.createFile(path, content).then(function (res) { return res && res.path || path; }, function (err) {
+        var taken = err && err.response && err.response.data && err.response.data.error === 'File already exists';
+        if (taken && n < 50) return attempt(n + 1);
+        throw err;
+      });
+    };
+    var content;
+    FileService.getFile(node.path).then(function (data) {
+      if (typeof data.content !== 'string') throw new Error('only text files can be duplicated');
+      content = data.content;
+      return attempt(1);
+    }).then(function (createdPath) {
+      var createdName = createdPath.split('/').pop();
+      EditorStore.setStatus('Duplicated as: ' + createdName, 'success');
+      setRevealTarget({ path: createdPath });
+      if (_socketWillBroadcast()) return handleSelectFile(createdPath, createdName);
+      return refreshProjectTree().then(function () { handleSelectFile(createdPath, createdName); });
+    })["catch"](function (err) {
+      var message = err && err.response && err.response.data && err.response.data.error || err.message;
+      EditorStore.setStatus('Duplicate failed: ' + message, 'error');
+    });
   };
 
   var handleRenamePath = function handleRenamePath(targetNode) {
@@ -5064,7 +5114,7 @@ var MbeditorApp = function MbeditorApp() {
     React.createElement(
       "div",
       { className: "ide-titlebar" },
-      React.createElement("i", { className: "fas fa-layer-group ide-titlebar-icon" }),
+      React.createElement("i", { className: "codicon codicon-layers ide-titlebar-icon" }),
       React.createElement(
         // The product name, not the window title: the host and port are in the
         // browser's own address bar, and the long form crowded the search pill.
@@ -5087,7 +5137,7 @@ var MbeditorApp = function MbeditorApp() {
             title: 'Search files (Ctrl/Cmd+P)',
             onClick: function () { setQuickOpen(true); }
           },
-          React.createElement('i', { className: 'fas fa-search', style: { marginRight: '6px', opacity: 0.7 } }),
+          React.createElement('i', { className: 'codicon codicon-search', style: { marginRight: '6px', opacity: 0.7 } }),
           React.createElement('span', { className: 'ide-titlebar-search-text' }, 'Search files…')
         )
       ),
@@ -5100,7 +5150,7 @@ var MbeditorApp = function MbeditorApp() {
               return activeTab && handleSave(focusedPane.id, activeTab);
             }, disabled: loading.save || !activeTab || !activeTab.dirty, 'aria-busy': !!loading.save,
             title: "Save the active file (Ctrl+S)" },
-          !loading.save && React.createElement("i", { className: "fas fa-save" }),
+          !loading.save && React.createElement("i", { className: "codicon codicon-save" }),
           !toolbarIconOnly && !loading.save && " Save",
           !loading.save && activeTab && activeTab.dirty ? " ●" : ""
         ),
@@ -5113,8 +5163,8 @@ var MbeditorApp = function MbeditorApp() {
             }), 'aria-busy': !!loading.saveAll, title: "Save every file with unsaved changes" },
           !loading.saveAll && React.createElement(
             "i",
-            { className: "fas fa-save", style: { position: 'relative' } },
-            React.createElement("i", { className: "fas fa-save", style: { position: 'absolute', top: '-2px', left: '3px', fontSize: '9px', opacity: 0.8 } })
+            { className: "codicon codicon-save", style: { position: 'relative' } },
+            React.createElement("i", { className: "codicon codicon-save", style: { position: 'absolute', top: '-2px', left: '3px', fontSize: '9px', opacity: 0.8 } })
           ),
           !toolbarIconOnly && !loading.saveAll && " Save All"
         ),
@@ -5125,13 +5175,13 @@ var MbeditorApp = function MbeditorApp() {
           React.createElement(
             "button",
             { className: "statusbar-btn", onClick: function() { var ed = window.__mbeditorActiveEditor; if (ed) ed.trigger('keyboard', 'undo', null); }, disabled: !activeTab || !state.canUndo, title: "Undo (Ctrl+Z)" },
-            React.createElement("i", { className: "fas fa-undo" }),
+            React.createElement("i", { className: "codicon codicon-discard" }),
             !toolbarIconOnly && " Undo"
           ),
           React.createElement(
             "button",
             { className: "statusbar-btn", onClick: function() { var ed = window.__mbeditorActiveEditor; if (ed) ed.trigger('keyboard', 'redo', null); }, disabled: !activeTab || !state.canRedo, title: "Redo (Ctrl+Y)" },
-            React.createElement("i", { className: "fas fa-redo" }),
+            React.createElement("i", { className: "codicon codicon-redo" }),
             !toolbarIconOnly && " Redo"
           )
         ),
@@ -5139,13 +5189,13 @@ var MbeditorApp = function MbeditorApp() {
         React.createElement(
           "button",
           { className: "statusbar-btn", onClick: handleFormat, disabled: loading.format || !canLintAndFormat, 'aria-busy': !!loading.format, title: "Format this document" },
-          !loading.format && React.createElement("i", { className: "fas fa-magic" }),
+          !loading.format && React.createElement("i", { className: "codicon codicon-wand" }),
           !toolbarIconOnly && !loading.format && " Format"
         ),
         React.createElement(
           "button",
           { className: "statusbar-btn", onClick: handleFormatAll, disabled: loading.format || !canLintAndFormat, 'aria-busy': !!loading.format, title: "Format all open documents" },
-          React.createElement("i", { className: "fas fa-wand-magic-sparkles" }),
+          React.createElement("i", { className: "codicon codicon-sparkle" }),
           !toolbarIconOnly && !loading.format && " Format All"
         ),
         hasGitBranch && React.createElement(
@@ -5156,7 +5206,7 @@ var MbeditorApp = function MbeditorApp() {
             "button",
             { type: "button", className: "statusbar-btn", onClick: toggleGitPanel,
               title: (showGitPanel ? "Hide" : "Show") + " the git panel (Ctrl+Shift+G)" },
-            React.createElement("i", { className: "fas fa-code-branch" }),
+            React.createElement("i", { className: "codicon codicon-git-branch" }),
             !toolbarIconOnly && " Git"
           )
         ),
@@ -5172,7 +5222,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Open the first of " + conflictedFiles.length + " conflicted file" + (conflictedFiles.length === 1 ? "" : "s"),
               onClick: function () { openConflictedFileAt(0); }
             },
-            React.createElement("i", { className: "fas fa-exclamation-circle" }),
+            React.createElement("i", { className: "codicon codicon-error" }),
             // The count always renders, even icon-only: it is the chip's
             // content, not a label. A bare warning icon says less than nothing.
             " " + conflictedFiles.length,
@@ -5186,7 +5236,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Open the next conflicted file",
               onClick: function () { openConflictedFileAt(conflictFileIndex + 1); }
             },
-            React.createElement("i", { className: "fas fa-arrow-right" })
+            React.createElement("i", { className: "codicon codicon-arrow-right" })
           )
         ),
         // Collaboration trouble chip. Deliberately not shown when everything is
@@ -5207,7 +5257,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Pairing is not available — click for details",
               onClick: function () { setCollabDiagOpen(true); }
             },
-            React.createElement("i", { className: "fas fa-user-slash" }),
+            React.createElement("i", { className: "codicon codicon-debug-disconnect" }),
             !toolbarIconOnly && " Pairing off"
           )
         ),
@@ -5230,7 +5280,7 @@ var MbeditorApp = function MbeditorApp() {
               onClick: function () { CollaborationIdentity.editName(); }
             },
             React.createElement("i", {
-              className: "fas fa-circle collab-pulse",
+              className: "codicon codicon-circle-filled collab-pulse",
               style: { color: collabIdentity.color, fontSize: "0.7em", marginRight: "2px" }
             }),
             !toolbarIconOnly && (" " + collabIdentity.name)
@@ -5286,15 +5336,24 @@ var MbeditorApp = function MbeditorApp() {
         React.createElement("div", { className: "statusbar-sep" }),
         React.createElement(
           "button",
-          { type: "button", className: "statusbar-btn", onClick: function () { return setShowAiModal(true); }, title: "Export project for AI / apply an AI diff" },
-          React.createElement("i", { className: "fas fa-robot" }),
+          { type: "button", className: "statusbar-btn", "aria-pressed": showLiveSiteView,
+            onClick: function () { setShowModelGraphView(false); setShowLiveSiteView(!showLiveSiteView); }, title: "Live site: your app in a frame, pick an element to reference it in the AI panel" },
+          React.createElement("i", { className: "codicon codicon-globe" }),
+          !toolbarIconOnly && " Live site"
+        ),
+        React.createElement("div", { className: "statusbar-sep" }),
+        React.createElement(
+          "button",
+          { type: "button", className: "statusbar-btn", "aria-pressed": !!state.isAiPanelVisible,
+            onClick: function () { EditorStore.setState({ isAiPanelVisible: !state.isAiPanelVisible }); }, title: "AI panel: bundle the project for an AI chat, apply the patches it returns" },
+          React.createElement("i", { className: "codicon codicon-copilot" }),
           !toolbarIconOnly && " AI"
         ),
         React.createElement("div", { className: "statusbar-sep" }),
         React.createElement(
           "button",
           { type: "button", className: "statusbar-btn", onClick: function () { return setShowHelp(true); }, title: "Keyboard shortcuts & help" },
-          React.createElement("i", { className: "fas fa-keyboard" }),
+          React.createElement("i", { className: "codicon codicon-keyboard" }),
           !toolbarIconOnly && " Help"
         ),
         pwaInstallPrompt && React.createElement(
@@ -5312,7 +5371,7 @@ var MbeditorApp = function MbeditorApp() {
                 pwaInstallPrompt.userChoice.then(function() { setPwaInstallPrompt(null); });
               }
             },
-            React.createElement("i", { className: "fas fa-download" }),
+            React.createElement("i", { className: "codicon codicon-cloud-download" }),
             !toolbarIconOnly && " Install"
           )
         )
@@ -5340,7 +5399,7 @@ var MbeditorApp = function MbeditorApp() {
           React.createElement("span", { className: "collab-overflow-swatch", style: { background: info.colour } }),
           React.createElement("span", { className: "collab-overflow-name" }, info.name),
           React.createElement("span", { className: "collab-overflow-file" }, info.file ? info.file.split('/').pop() : 'No file open'),
-          info.following && React.createElement("i", { className: "fas fa-eye collab-overflow-eye" })
+          info.following && React.createElement("i", { className: "codicon codicon-eye collab-overflow-eye" })
         );
       })
     ),
@@ -5409,7 +5468,7 @@ var MbeditorApp = function MbeditorApp() {
               return React.createElement(
                 'li',
                 { key: c.key, className: 'mbeditor-collab-diag-row' + (c.ok ? '' : ' is-bad') },
-                React.createElement('i', { className: c.ok ? 'fas fa-check' : 'fas fa-times' }),
+                React.createElement('i', { className: c.ok ? 'codicon codicon-check' : 'codicon codicon-close' }),
                 React.createElement(
                   'div',
                   null,
@@ -5460,7 +5519,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Explorer",
               onClick: function() { handleActivityBarClick('explorer'); }
             },
-            React.createElement("i", { className: "far fa-folder" })
+            React.createElement("i", { className: "codicon codicon-folder" })
           ),
           React.createElement(
             "button",
@@ -5470,7 +5529,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Search",
               onClick: function() { handleActivityBarClick('search'); }
             },
-            React.createElement("i", { className: "fas fa-search" })
+            React.createElement("i", { className: "codicon codicon-search" })
           ),
           React.createElement(
             "button",
@@ -5480,7 +5539,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Rails",
               onClick: function() { handleActivityBarClick('rails'); }
             },
-            React.createElement("i", { className: "far fa-gem" })
+            React.createElement("i", { className: "codicon codicon-ruby" })
           ),
           React.createElement(
             "button",
@@ -5490,7 +5549,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Routes",
               onClick: function() { handleActivityBarClick('routes'); }
             },
-            React.createElement("i", { className: "fas fa-route" })
+            React.createElement("i", { className: "codicon codicon-milestone" })
           ),
           React.createElement(
             "button",
@@ -5500,7 +5559,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Model graph",
               onClick: function() { handleActivityBarClick('models'); }
             },
-            React.createElement("i", { className: "fas fa-project-diagram" })
+            React.createElement("i", { className: "codicon codicon-graph" })
           ),
           React.createElement(
             "button",
@@ -5510,7 +5569,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Migrations",
               onClick: function() { handleActivityBarClick('migrations'); }
             },
-            React.createElement("i", { className: "fas fa-history" })
+            React.createElement("i", { className: "codicon codicon-history" })
           ),
           dbStructureAvailable === true && React.createElement(
             "button",
@@ -5520,7 +5579,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Database",
               onClick: function() { handleActivityBarClick('database'); }
             },
-            React.createElement("i", { className: "fas fa-database" })
+            React.createElement("i", { className: "codicon codicon-database" })
           ),
           React.createElement(
             "button",
@@ -5530,7 +5589,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Unused methods",
               onClick: function() { handleActivityBarClick('unused'); }
             },
-            React.createElement("i", { className: "far fa-trash-alt" })
+            React.createElement("i", { className: "codicon codicon-trash" })
           )
         ),
         React.createElement(
@@ -5544,7 +5603,7 @@ var MbeditorApp = function MbeditorApp() {
               title: "Editor Preferences",
               onClick: function() { handleActivityBarClick('settings'); }
             },
-            React.createElement("i", { className: "fas fa-cog" })
+            React.createElement("i", { className: "codicon codicon-gear" })
           )
         )
       ),
@@ -5590,13 +5649,13 @@ var MbeditorApp = function MbeditorApp() {
                 React.createElement(SidebarActionButton, {
                   title: "Open all in Combined View",
                   ariaLabel: "Open all open editors in Combined View",
-                  iconClass: "fas fa-layer-group",
+                  iconClass: "codicon codicon-layers",
                   onClick: handleOpenEditorsCombined
                 }),
                 React.createElement(SidebarActionButton, {
                   title: "Close all editors",
                   ariaLabel: "Close all open editors",
-                  iconClass: "far fa-window-close",
+                  iconClass: "codicon codicon-close",
                   onClick: handleCloseAllEditors
                 })
               )
@@ -5634,7 +5693,7 @@ var MbeditorApp = function MbeditorApp() {
                         React.createElement(SidebarActionButton, {
                           title: "Close all editors in Group " + pane.id,
                           ariaLabel: "Close all editors in Group " + pane.id,
-                          iconClass: "far fa-window-close",
+                          iconClass: "codicon codicon-close",
                           onClick: function (e) {
                             e.stopPropagation();handleCloseEditorsInGroup(pane.id);
                           }
@@ -5662,7 +5721,7 @@ var MbeditorApp = function MbeditorApp() {
                               TabManager.focusPane(pane.id);TabManager.switchTab(pane.id, tab.id);
                             }
                           },
-                          React.createElement("i", { className: "tree-item-icon " + (window.getFileIcon ? window.getFileIcon(tab.name) : 'far fa-file-code') + " tree-file-icon" }),
+                          React.createElement("i", { className: "tree-item-icon " + (window.getFileIcon ? window.getFileIcon(tab.name) : 'codicon codicon-file-code') + " tree-file-icon" }),
                           React.createElement(
                             "div",
                             // minWidth:0 on both the row's name cell and the label
@@ -5692,12 +5751,12 @@ var MbeditorApp = function MbeditorApp() {
                               { className: "tab-split", onClick: function (e) {
                                   e.stopPropagation();TabManager.moveTabToPane(pane.id, pane.id === 1 ? 2 : 1, tab.id);
                                 }, style: { padding: '0 4px', cursor: 'pointer' }, title: "Move to Group " + (pane.id === 1 ? 2 : 1) },
-                              React.createElement("i", { className: isPane2 ? "fas fa-chevron-left" : "fas fa-chevron-right" })
+                              React.createElement("i", { className: isPane2 ? "codicon codicon-chevron-left" : "codicon codicon-chevron-right" })
                             ),
                             React.createElement(
                               "div",
                               { className: "open-editors-close-slot" },
-                              tab.dirty && React.createElement("i", { className: "fas fa-circle open-editors-dirty-dot", 'aria-hidden': 'true' }),
+                              tab.dirty && React.createElement("i", { className: "codicon codicon-circle-filled open-editors-dirty-dot", 'aria-hidden': 'true' }),
                               React.createElement(
                                 "button",
                                 { type: "button", className: "tab-close", onClick: function (e) {
@@ -5705,7 +5764,7 @@ var MbeditorApp = function MbeditorApp() {
                                   }, style: { padding: '0 4px' },
                                   title: "Close " + tab.name + (tab.dirty ? " (unsaved changes)" : ""),
                                   'aria-label': "Close " + tab.name + (tab.dirty ? " (unsaved changes)" : "") },
-                                React.createElement("i", { className: "fas fa-times" })
+                                React.createElement("i", { className: "codicon codicon-close" })
                               )
                             )
                           )
@@ -5737,19 +5796,19 @@ var MbeditorApp = function MbeditorApp() {
                 { ariaLabel: "Project actions" },
                 React.createElement(SidebarActionButton, {
                   title: "Refresh workspace",
-                  iconClass: "fas fa-sync-alt",
+                  iconClass: "codicon codicon-sync",
                   ariaBusy: !!loading.refreshWorkspace,
                   onClick: handleRefreshWorkspace,
                   disabled: !!loading.refreshWorkspace
                 }),
                 React.createElement(SidebarActionButton, {
                   title: "Collapse all folders",
-                  iconClass: "fas fa-compress-alt",
+                  iconClass: "codicon codicon-fold",
                   onClick: handleCollapseAll
                 }),
                 React.createElement(SidebarActionButton, {
                   title: "New file",
-                  iconClass: 'far fa-file',
+                  iconClass: 'codicon codicon-file',
                   ariaBusy: !!loading.createFile,
                   onClick: function () {
                     return handleCreateFile();
@@ -5758,7 +5817,7 @@ var MbeditorApp = function MbeditorApp() {
                 }),
                 React.createElement(SidebarActionButton, {
                   title: "New folder",
-                  iconClass: 'far fa-folder',
+                  iconClass: 'codicon codicon-folder',
                   ariaBusy: !!loading.createDir,
                   onClick: function () {
                     return handleCreateDir();
@@ -5767,7 +5826,7 @@ var MbeditorApp = function MbeditorApp() {
                 }),
                 React.createElement(SidebarActionButton, {
                   title: "Upload files to the workspace root",
-                  iconClass: 'fas fa-upload',
+                  iconClass: 'codicon codicon-cloud-upload',
                   // Defaults to the workspace root, not whatever happens to be
                   // selected in the tree: an upload that silently follows the
                   // selection lands files somewhere the user was not looking,
@@ -5779,7 +5838,7 @@ var MbeditorApp = function MbeditorApp() {
                 }),
                 React.createElement(SidebarActionButton, {
                   title: "Rename selected",
-                  iconClass: 'fas fa-pen',
+                  iconClass: 'codicon codicon-edit',
                   ariaBusy: !!loading.renamePath,
                   onClick: function () {
                     return handleRenamePath();
@@ -5788,7 +5847,7 @@ var MbeditorApp = function MbeditorApp() {
                 }),
                 React.createElement(SidebarActionButton, {
                   title: "Delete selected",
-                  iconClass: 'far fa-trash-alt',
+                  iconClass: 'codicon codicon-trash',
                   ariaBusy: !!loading.deletePath,
                   onClick: function () {
                     return handleDeletePath();
@@ -5898,7 +5957,7 @@ var MbeditorApp = function MbeditorApp() {
                   title: "Clear search",
                   "aria-label": "Clear search"
                 },
-                React.createElement("i", { className: "fas fa-times" })
+                React.createElement("i", { className: "codicon codicon-close" })
               )
             )
           ),
@@ -5922,7 +5981,7 @@ var MbeditorApp = function MbeditorApp() {
                 title: "Replace All"
               },
               replaceLoading
-                ? React.createElement("i", { className: "fas fa-spinner fa-spin" })
+                ? React.createElement("i", { className: "codicon codicon-loading codicon-modifier-spin" })
                 : React.createElement(React.Fragment, null,
                     React.createElement("i", { className: "codicon codicon-replace-all" }),
                     " Replace All"
@@ -6000,7 +6059,7 @@ var MbeditorApp = function MbeditorApp() {
                             onClick: (function(f) { return function() { toggleSearchFile(f); }; })(row.file)
                           },
                           React.createElement("i", { className: "codicon codicon-chevron-" + (collapsed ? "right" : "down") + " search-result-chevron" }),
-                          React.createElement("i", { className: (window.getFileIcon ? window.getFileIcon(fileName) : 'far fa-file-code') + " search-result-icon" }),
+                          React.createElement("i", { className: (window.getFileIcon ? window.getFileIcon(fileName) : 'codicon codicon-file-code') + " search-result-icon" }),
                           React.createElement("span", { className: "search-result-file-name" }, fileName),
                           dir && React.createElement("span", { className: "search-result-file-dir" }, dir),
                           React.createElement("span", { className: "search-result-count" }, row.count)
@@ -6037,7 +6096,7 @@ var MbeditorApp = function MbeditorApp() {
                   ),
                   searchHasMore && React.createElement(
                     "div", { className: "search-loading-more" },
-                    React.createElement("i", { className: "fas fa-spinner fa-spin" }),
+                    React.createElement("i", { className: "codicon codicon-loading codicon-modifier-spin" }),
                     " Loading more\u2026"
                   )
                 ),
@@ -6067,7 +6126,7 @@ var MbeditorApp = function MbeditorApp() {
               var loading = entry && entry.loading;
               if (loading && !files) {
                 return React.createElement("div", { key: label + '_loading', className: "rails-panel-loading" },
-                  React.createElement("i", { className: "fas fa-spinner fa-spin" }),
+                  React.createElement("i", { className: "codicon codicon-loading codicon-modifier-spin" }),
                   " Loading…"
                 );
               }
@@ -6096,7 +6155,7 @@ var MbeditorApp = function MbeditorApp() {
                     files.forEach(function(f) { TabManager.openTab(f.path, f.name, null, null, false); });
                   }; })(allFiles)
                 },
-                React.createElement('i', { className: 'fas fa-folder-open' })
+                React.createElement('i', { className: 'codicon codicon-folder-opened' })
               );
               var schemaBtn = React.createElement(
                 'button',
@@ -6110,8 +6169,8 @@ var MbeditorApp = function MbeditorApp() {
                 },
                 React.createElement('i', {
                   className: schemaLoadingLabel === label
-                    ? 'fas fa-spinner fa-spin'
-                    : 'fas fa-table'
+                    ? 'codicon codicon-loading codicon-modifier-spin'
+                    : 'codicon codicon-table'
                 })
               );
               return React.createElement(
@@ -6140,7 +6199,7 @@ var MbeditorApp = function MbeditorApp() {
                         onClick: (function(file) { return function() { handleSelectFile(file.path, file.name); }; })(f),
                         title: f.path
                       },
-                      React.createElement("i", { className: "tree-item-icon " + (window.getFileIcon ? window.getFileIcon(f.name) : 'far fa-file-code') + " tree-file-icon" }),
+                      React.createElement("i", { className: "tree-item-icon " + (window.getFileIcon ? window.getFileIcon(f.name) : 'codicon codicon-file-code') + " tree-file-icon" }),
                       React.createElement("span", { className: "rails-group-item-name" }, f.name),
                       f.kind && React.createElement("span", { className: "rails-group-item-kind" }, f.kind),
                       dirtyPaths[f.path] && React.createElement("span", { className: "rails-group-item-dirty" }, "●")
@@ -6184,6 +6243,10 @@ var MbeditorApp = function MbeditorApp() {
           onRefresh: function () { loadModelGraph(true); },
           onOpenModel: function (model) { openSchemaModal(model.name); }
         })
+      ) : showLiveSiteView ? React.createElement(
+        "div",
+        { className: "ide-model-graph-view" },
+        React.createElement(LiveSiteView)
       ) : React.createElement(
       "div",
       { className: "ide-center-column" },
@@ -6269,7 +6332,7 @@ var MbeditorApp = function MbeditorApp() {
             content = React.createElement(
               'div',
               { className: 'ide-empty-pane' },
-              React.createElement('i', { className: 'fas fa-code ide-empty-icon' }),
+              React.createElement('i', { className: 'codicon codicon-code ide-empty-icon' }),
               React.createElement(
                 'p',
                 null,
@@ -6294,6 +6357,12 @@ var MbeditorApp = function MbeditorApp() {
                   key: pActiveTab.id,
                   paths: pActiveTab.combinedPaths || [],
                   total: pActiveTab.combinedTotal || 0
+                });
+              } else if (pActiveTab.isPatchReview) {
+                content = React.createElement(window.PatchReviewView, {
+                  key: pActiveTab.id,
+                  entryId: pActiveTab.patchReviewId,
+                  wrap: !!editorPrefs.aiDiffWrap
                 });
               } else if (pActiveTab.isDiff) {
                 content = React.createElement(window.DiffViewer || DiffViewer, {
@@ -6401,7 +6470,7 @@ var MbeditorApp = function MbeditorApp() {
                 canAcceptDrop ? React.createElement(
                   React.Fragment,
                   null,
-                  React.createElement("i", { className: "fas fa-columns" }),
+                  React.createElement("i", { className: "codicon codicon-split-horizontal" }),
                   React.createElement(
                     "h2",
                     null,
@@ -6417,7 +6486,7 @@ var MbeditorApp = function MbeditorApp() {
                 ) : pane.id === 1 ? React.createElement(
                   React.Fragment,
                   null,
-                  React.createElement("i", { className: "fas fa-code" }),
+                  React.createElement("i", { className: "codicon codicon-code" }),
                   React.createElement("h2", null, "Mini Browser Editor"),
                   React.createElement("p", { className: "welcome-intro" }, "Open a file from the explorer to start editing."),
                   React.createElement(
@@ -6471,9 +6540,9 @@ var MbeditorApp = function MbeditorApp() {
                       React.createElement(
                         "ul",
                         { className: "welcome-tips" },
-                        React.createElement("li", null, React.createElement("i", { className: "fas fa-folder-open" }), "\u00a0Explorer \u2014 browse and manage project files"),
-                        React.createElement("li", null, React.createElement("i", { className: "fas fa-search" }), "\u00a0Search \u2014 full-text search across all files"),
-                        React.createElement("li", null, React.createElement("i", { className: "fas fa-code-branch" }), "\u00a0Git panel \u2014 branch status and changed files (top-right icon)")
+                        React.createElement("li", null, React.createElement("i", { className: "codicon codicon-folder-opened" }), "\u00a0Explorer \u2014 browse and manage project files"),
+                        React.createElement("li", null, React.createElement("i", { className: "codicon codicon-search" }), "\u00a0Search \u2014 full-text search across all files"),
+                        React.createElement("li", null, React.createElement("i", { className: "codicon codicon-git-branch" }), "\u00a0Git panel \u2014 branch status and changed files (top-right icon)")
                       )
                     ),
                     React.createElement(
@@ -6557,6 +6626,17 @@ var MbeditorApp = function MbeditorApp() {
           onOpenAllChanges: function(scope, label) { TabManager.openCombinedDiffTab(scope, label); }
         })
       ),
+      state.isAiPanelVisible && !zenMode && !showModelGraphView && React.createElement(
+        "div",
+        { className: "ide-ai-right-panel" },
+        React.createElement(window.AiPanel, {
+          treeData: treeData,
+          draftRefs: state.aiDraftRefs,
+          editorPrefs: editorPrefs,
+          setEditorPrefs: setEditorPrefs,
+          onClose: function () { EditorStore.setState({ isAiPanelVisible: false }); }
+        })
+      ),
     ),
     // ponytail: opens on release, no live preview; track the drag if that grates.
     !showProblemsPanel && !zenMode && !showModelGraphView && React.createElement((window.Gutter || Gutter), {
@@ -6577,7 +6657,7 @@ var MbeditorApp = function MbeditorApp() {
       hasGitBranch && React.createElement(
         "div",
         { className: "statusbar-branch" },
-        React.createElement("i", { className: "fas fa-code-branch" }),
+        React.createElement("i", { className: "codicon codicon-git-branch" }),
         " ",
         state.gitBranch,
         state.gitInfo && state.gitInfo.ahead > 0 && React.createElement(
@@ -6602,9 +6682,9 @@ var MbeditorApp = function MbeditorApp() {
           title: problemCounts.errors + " error(s), " + problemCounts.warnings +
             " warning(s) in open files — click to open Problems"
         },
-        React.createElement("i", { className: "fas fa-bug statusbar-problems-error-icon" }),
+        React.createElement("i", { className: "codicon codicon-bug statusbar-problems-error-icon" }),
         React.createElement("span", { className: "statusbar-problems-count" }, problemCounts.errors),
-        React.createElement("i", { className: "fas fa-exclamation-triangle statusbar-problems-warning-icon" }),
+        React.createElement("i", { className: "codicon codicon-warning statusbar-problems-warning-icon" }),
         React.createElement("span", { className: "statusbar-problems-count" }, problemCounts.warnings)
       ),
       migrationsPending && React.createElement(
@@ -6613,7 +6693,7 @@ var MbeditorApp = function MbeditorApp() {
           className: "statusbar-migration",
           title: "Pending migrations \u2014 run `rails db:migrate`. Editing still works in the meantime."
         },
-        React.createElement("i", { className: "fas fa-database" }),
+        React.createElement("i", { className: "codicon codicon-database" }),
         " Migrations pending"
       ),
       !serverOnline && (function () {
@@ -6626,7 +6706,7 @@ var MbeditorApp = function MbeditorApp() {
             className: "statusbar-offline",
             title: dirtyCount > 0 ? dirtyCount + " unsaved file" + (dirtyCount !== 1 ? "s" : "") + " — changes are backed up locally" : "Server offline"
           },
-          React.createElement("i", { className: "fas fa-exclamation-triangle" }),
+          React.createElement("i", { className: "codicon codicon-warning" }),
           dirtyCount > 0
             ? " Offline \u2014 " + dirtyCount + " unsaved"
             : " Server offline"
@@ -6635,7 +6715,7 @@ var MbeditorApp = function MbeditorApp() {
       activeFileCommit && React.createElement(
         "div",
         { className: "statusbar-file-commit", title: activeFileCommit.title + " — " + activeFileCommit.author },
-        React.createElement("i", { className: "fas fa-history", style: { marginRight: "4px", opacity: 0.7 } }),
+        React.createElement("i", { className: "codicon codicon-history", style: { marginRight: "4px", opacity: 0.7 } }),
         React.createElement("span", { className: "commit-hash" }, activeFileCommit.hash.slice(0, 7)),
         " ",
         activeFileCommit.author
@@ -6653,7 +6733,7 @@ var MbeditorApp = function MbeditorApp() {
           onClick: toggleLogPanel,
           title: "Toggle Rails log (Ctrl+Shift+L)"
         },
-        React.createElement("i", { className: "fas fa-stream" }),
+        React.createElement("i", { className: "codicon codicon-list-flat" }),
         " Logs"
       ),
       React.createElement(
@@ -6673,7 +6753,7 @@ var MbeditorApp = function MbeditorApp() {
             });
           }
         },
-        React.createElement("i", { className: "fas fa-paragraph" })
+        React.createElement("i", { className: "codicon codicon-word-wrap" })
       ),
       React.createElement(CursorPosition, null),
       activeEOL && React.createElement(
@@ -6748,7 +6828,7 @@ var MbeditorApp = function MbeditorApp() {
       window.ModalDialog,
       { className: "ide-draft-restore-dialog", label: "Restore unsaved drafts" },
         React.createElement("div", { className: "ide-draft-restore-title" },
-          React.createElement("i", { className: "fas fa-save", style: { marginRight: 8 } }),
+          React.createElement("i", { className: "codicon codicon-save", style: { marginRight: 8 } }),
           "Unsaved drafts found"
         ),
         React.createElement("div", { className: "ide-draft-restore-body" },
@@ -6810,42 +6890,46 @@ var MbeditorApp = function MbeditorApp() {
         onContextMenu: function (e) { e.preventDefault(); }
       },
         contextMenu.node && contextMenu.node.type === 'file' && React.createElement(window.MenuItem, {
-          icon: "far fa-file-code", label: "Open",
+          icon: "codicon codicon-file-code", label: "Open",
           onClick: function () { return handleContextMenuAction('open'); }
         }),
         React.createElement(window.MenuItem, {
-          icon: "far fa-file", label: "New File",
+          icon: "codicon codicon-file", label: "New File",
           onClick: function () { return handleContextMenuAction('newFile'); }
         }),
         React.createElement(window.MenuItem, {
-          icon: "far fa-folder", label: "New Folder",
+          icon: "codicon codicon-folder", label: "New Folder",
           onClick: function () { return handleContextMenuAction('newFolder'); }
         }),
         React.createElement(window.MenuSeparator),
+        contextMenu.node && contextMenu.node.type === 'file' && React.createElement(window.MenuItem, {
+          icon: "codicon codicon-copy", label: "Duplicate",
+          onClick: function () { return handleContextMenuAction('duplicate'); }
+        }),
         React.createElement(window.MenuItem, {
-          icon: "fas fa-pen", label: "Rename",
+          icon: "codicon codicon-edit", label: "Rename",
           onClick: function () { return handleContextMenuAction('rename'); }
         }),
         React.createElement(window.MenuItem, {
-          icon: "far fa-trash-alt", label: deleteMenuLabel(contextMenu.node), danger: true,
+          icon: "codicon codicon-trash", label: deleteMenuLabel(contextMenu.node), danger: true,
           onClick: function () { return handleContextMenuAction('delete'); }
         }),
         React.createElement(window.MenuSeparator),
         contextMenu.node && (actsOnSelection(contextMenu.node) || contextMenu.node.type === 'folder') && React.createElement(window.MenuItem, {
-          icon: "fas fa-layer-group", label: "Open in Combined View",
+          icon: "codicon codicon-layers", label: "Open in Combined View",
           onClick: function () { return handleContextMenuAction('combinedView'); }
         }),
         contextMenu.node && React.createElement(window.MenuItem, {
-          icon: "fas fa-download", label: downloadMenuLabel(contextMenu.node),
+          icon: "codicon codicon-cloud-download", label: downloadMenuLabel(contextMenu.node),
           onClick: function () { return handleContextMenuAction('download'); }
         }),
         React.createElement(window.MenuItem, {
-          icon: "fas fa-upload", label: "Upload Files Here...",
+          icon: "codicon codicon-cloud-upload", label: "Upload Files Here...",
           onClick: function () { return handleContextMenuAction('upload'); }
         }),
         React.createElement(window.MenuSeparator),
         React.createElement(window.MenuItem, {
-          icon: "fas fa-copy", label: "Copy Path",
+          icon: "codicon codicon-copy", label: "Copy Path",
           onClick: function () { return handleContextMenuAction('copyPath'); }
         })
     ),
@@ -6903,15 +6987,6 @@ var MbeditorApp = function MbeditorApp() {
       )
     ),
 
-    showAiModal && React.createElement(AiRoundTripModal, {
-      treeData: treeData,
-      wrap: !!editorPrefs.aiDiffWrap,
-      editorPrefs: editorPrefs,
-      setEditorPrefs: setEditorPrefs,
-      onWrapChange: function (on) { setEditorPrefs(function (p) { return _extends({}, p, { aiDiffWrap: on }); }); },
-      onClose: function () { setShowAiModal(false); }
-    }),
-
     /* ── Upload dialog ─────────────────────────────────────────────────── */
     importDialog && React.createElement(ImportDialog, {
       initialFolder: importDialog.initialFolder,
@@ -6949,7 +7024,7 @@ var MbeditorApp = function MbeditorApp() {
           'div', { className: 'schema-modal-header' },
           React.createElement(
             'div', { className: 'schema-modal-title' },
-            React.createElement('i', { className: 'fas fa-table', style: { marginRight: '8px', opacity: 0.7 } }),
+            React.createElement('i', { className: 'codicon codicon-table', style: { marginRight: '8px', opacity: 0.7 } }),
             schemaModal.label,
             !schemaModal.error && schemaModal.data && React.createElement(
               'span', { className: 'schema-modal-table-name' }, schemaModal.data.table
@@ -6958,7 +7033,7 @@ var MbeditorApp = function MbeditorApp() {
           React.createElement(
             'button',
             { className: 'schema-modal-close', onClick: function() { setSchemaModal(null); }, title: 'Close' },
-            React.createElement('i', { className: 'fas fa-times' })
+            React.createElement('i', { className: 'codicon codicon-close' })
           )
         ),
         /* Body */
@@ -6966,7 +7041,7 @@ var MbeditorApp = function MbeditorApp() {
           'div', { className: 'schema-modal-body' },
           schemaModal.error
             ? React.createElement('div', { className: 'schema-modal-error' },
-                React.createElement('i', { className: 'fas fa-exclamation-circle', style: { marginRight: '8px' } }),
+                React.createElement('i', { className: 'codicon codicon-error', style: { marginRight: '8px' } }),
                 schemaModal.error
               )
             : [
@@ -7008,7 +7083,7 @@ var MbeditorApp = function MbeditorApp() {
                   return React.createElement(
                     'div', { key: idx.name || i, className: 'schema-index-row' },
                     React.createElement('span', { className: 'schema-index-cols' },
-                      React.createElement('i', { className: 'fas fa-key', style: { fontSize: '9px', marginRight: '5px', opacity: 0.5 } }),
+                      React.createElement('i', { className: 'codicon codicon-key', style: { fontSize: '9px', marginRight: '5px', opacity: 0.5 } }),
                       idx.columns.join(', ')
                     ),
                     idx.unique && React.createElement('span', { className: 'schema-index-unique' }, 'UNIQUE'),

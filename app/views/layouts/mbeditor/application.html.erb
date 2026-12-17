@@ -17,28 +17,28 @@
   <title>Mbeditor — <%= Rails.root.basename %></title>
 
   <!-- ── Fonts and Styles ──────────────────────────────── -->
-  <%= stylesheet_link_tag "fontawesome.min", media: "all", preload_links_header: false %>
-  <%= stylesheet_link_tag "mbeditor/application", media: "all", preload_links_header: false %>
+  <% base_path = pwa_base %>
+  <% assets = "#{base_path}/assets" %>
+  <link rel="stylesheet" href="<%= "#{assets}/mbeditor/application.css" %>" media="all" />
 
   <!-- ── ActionCable (deferred — sets window.ActionCable for WebSocket service) ── -->
   <% if defined?(ActionCable::Channel::Base) %>
-  <script defer src="<%= asset_path('actioncable.js') %>"></script>
+  <script defer src="<%= "#{assets}/actioncable.js" %>"></script>
   <% end %>
   <!-- ── Vendor JS (deferred — only needed inside Monaco callback) ── -->
-  <script defer src="<%= asset_path('react.min.js') %>"></script>
-  <script defer src="<%= asset_path('react-dom.min.js') %>"></script>
-  <script defer src="<%= asset_path('axios.min.js') %>"></script>
-  <script defer src="<%= asset_path('lodash.min.js') %>"></script>
+  <script defer src="<%= "#{assets}/react.min.js" %>"></script>
+  <script defer src="<%= "#{assets}/react-dom.min.js" %>"></script>
+  <script defer src="<%= "#{assets}/axios.min.js" %>"></script>
+  <script defer src="<%= "#{assets}/lodash.min.js" %>"></script>
   <!-- Yjs + y-monaco + y-protocols (awareness) — maintainer-prebuilt bundle for collaborative editing; exposes window.Y / window.MonacoBinding / window.awarenessProtocol -->
-  <script defer src="<%= asset_path('yjs-collab.js') %>"></script>
-  <script defer src="<%= asset_path('minisearch.min.js') %>"></script>
-  <script defer src="<%= asset_path('marked.min.js') %>"></script>
+  <script defer src="<%= "#{assets}/yjs-collab.js" %>"></script>
+  <script defer src="<%= "#{assets}/minisearch.min.js" %>"></script>
+  <script defer src="<%= "#{assets}/marked.min.js" %>"></script>
   <!-- ── Monaco (ESM bundle, ADR 0002): stylesheet here, JS loaded in body ── -->
-  <% base_path = pwa_base %>
   <link rel="stylesheet" href="<%= "#{base_path}/monaco-editor/monaco.css" %>" media="all" />
   <!-- ── Emmet + Extra themes (non-AMD, deferred — used inside Monaco callback) ── -->
-  <script defer src="<%= asset_path('emmet.js') %>"></script>
-  <script defer src="<%= asset_path('monaco-themes-bundle.js') %>"></script>
+  <script defer src="<%= "#{assets}/emmet.js" %>"></script>
+  <script defer src="<%= "#{assets}/monaco-themes-bundle.js" %>"></script>
 </head>
 <body data-rails-root="<%= Rails.root.to_s %>" data-mbeditor-version="<%= Mbeditor::VERSION %>">
   <script><%== Mbeditor::EditorBootstrap.setup_js(base_path) %></script>
@@ -55,14 +55,14 @@
   <script><%== Mbeditor::EditorBootstrap.boot_js(
     base: base_path,
     prettier_script_urls: [
-      asset_path("prettier-standalone.js"),
-      asset_path("prettier-plugin-babel.js"),
-      asset_path("prettier-plugin-estree.js"),
-      asset_path("prettier-plugin-html.js"),
-      asset_path("prettier-plugin-postcss.js"),
-      asset_path("prettier-plugin-markdown.js")
+      "#{assets}/prettier-standalone.js",
+      "#{assets}/prettier-plugin-babel.js",
+      "#{assets}/prettier-plugin-estree.js",
+      "#{assets}/prettier-plugin-html.js",
+      "#{assets}/prettier-plugin-postcss.js",
+      "#{assets}/prettier-plugin-markdown.js"
     ],
-    application_js_url: asset_path("mbeditor/application.js")
+    application_js_url: "#{assets}/mbeditor/application.js"
   ) %></script>
 </body>
 </html>

@@ -367,7 +367,7 @@ var FileTree = function FileTree(_ref) {
 
   var renderInlineRow = function renderInlineRow() {
     var isFolder = pendingCreate.type === 'folder';
-    var iconClass = isFolder ? 'fas fa-folder tree-folder-icon' : window.getFileIcon(inlineValue || '') + ' tree-file-icon';
+    var iconClass = isFolder ? 'codicon codicon-folder tree-folder-icon' : window.getFileIcon(inlineValue || '') + ' tree-file-icon';
     return React.createElement(
       'div',
       { key: '__inline-create__', className: 'tree-item tree-item-inline-create' },
@@ -395,7 +395,7 @@ var FileTree = function FileTree(_ref) {
 
   var renderInlineRenameRow = function renderInlineRenameRow(node) {
     var isFolder = node.type === 'folder';
-    var iconClass = isFolder ? 'fas fa-folder tree-folder-icon' : window.getFileIcon(inlineValue || node.name || '') + ' tree-file-icon';
+    var iconClass = isFolder ? 'codicon codicon-folder tree-folder-icon' : window.getFileIcon(inlineValue || node.name || '') + ' tree-file-icon';
     return React.createElement(
       'div',
       { className: 'tree-item tree-item-inline-create' },
@@ -795,7 +795,7 @@ var FileTree = function FileTree(_ref) {
           React.createElement(
             'div', { className: 'tree-item-icon' },
             isFolder
-              ? React.createElement('i', { className: 'fas fa-folder' + (isExpanded ? '-open' : '') + ' tree-folder-icon' })
+              ? React.createElement('i', { className: 'codicon codicon-folder' + (isExpanded ? '-opened' : '') + ' tree-folder-icon' })
               : React.createElement('i', { className: window.getFileIcon(node.name) + ' tree-file-icon' })
           ),
           React.createElement(

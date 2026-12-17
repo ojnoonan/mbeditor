@@ -51,7 +51,9 @@
 //= require mbeditor/components/ImportConflictModal
 //= require mbeditor/components/ImportDialog
 //= require mbeditor/patch_select
-//= require mbeditor/components/AiRoundTripModal
+//= require mbeditor/components/AiPanel
+//= require mbeditor/components/PatchReviewView
+//= require mbeditor/components/LiveSiteView
 //= require mbeditor/components/PastePlaceModal
 //= require mbeditor/components/MbeditorApp
 //= require mbeditor/application_iife_tail

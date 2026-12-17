@@ -1060,11 +1060,11 @@ var ModelGraph = (function () {
           React.createElement('button', {
             type: 'button', className: 'ide-model-graph-btn', title: 'Fit the whole graph',
             onClick: fitToPane
-          }, React.createElement('i', { className: 'fas fa-compress-arrows-alt' })),
+          }, React.createElement('i', { className: 'codicon codicon-fold' })),
           React.createElement('button', {
             type: 'button', className: 'ide-model-graph-btn',
             title: 'Rebuild from the current code', onClick: onRefresh
-          }, React.createElement('i', { className: 'fas fa-sync' }))
+          }, React.createElement('i', { className: 'codicon codicon-sync' }))
         )
       ),
       // Every association a hovered model takes part in. The graph shows that a

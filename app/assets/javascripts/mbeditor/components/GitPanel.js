@@ -99,7 +99,7 @@ var GitPanel = function GitPanel(_ref) {
   };
 
   var fileIcon = function fileIcon(filename) {
-    return React.createElement('i', { className: (window.getFileIcon ? window.getFileIcon(filename) : 'far fa-file-code') + ' git-file-type-icon' });
+    return React.createElement('i', { className: (window.getFileIcon ? window.getFileIcon(filename) : 'codicon codicon-file-code') + ' git-file-type-icon' });
   };
 
   // Renders a file row used in Local Changes and Changes in Branch sections
@@ -132,12 +132,12 @@ var GitPanel = function GitPanel(_ref) {
         showOpen ? React.createElement(
           'button',
           { className: 'git-action-btn', title: 'Open file', onClick: function (e) { e.stopPropagation(); onOpenFile && onOpenFile(item.path, name); } },
-          React.createElement('i', { className: 'fas fa-file-code' })
+          React.createElement('i', { className: 'codicon codicon-file-code' })
         ) : null,
         React.createElement(
           'button',
           { className: 'git-action-btn', title: 'View diff', onClick: function (e) { e.stopPropagation(); onOpenDiff && onOpenDiff(item.path, name, baseSha, headSha); } },
-          React.createElement('i', { className: 'fas fa-exchange-alt' })
+          React.createElement('i', { className: 'codicon codicon-arrow-swap' })
         )
       )
     );
@@ -290,7 +290,7 @@ var GitPanel = function GitPanel(_ref) {
                 React.createElement(
                   'button',
                   { className: 'git-action-btn', title: 'View diff for this commit', onClick: function (e) { e.stopPropagation(); onOpenDiff && onOpenDiff(f.path, fName, commit.hash + '^', commit.hash); } },
-                  React.createElement('i', { className: 'fas fa-exchange-alt' })
+                  React.createElement('i', { className: 'codicon codicon-arrow-swap' })
                 )
               )
             ]
@@ -335,7 +335,7 @@ var GitPanel = function GitPanel(_ref) {
         React.createElement(
           'div',
           { className: 'ide-git-panel-branch' },
-          React.createElement('i', { className: 'fas fa-code-branch', style: { marginRight: '5px', fontSize: '11px', opacity: 0.7 } }),
+          React.createElement('i', { className: 'codicon codicon-git-branch', style: { marginRight: '5px', fontSize: '11px', opacity: 0.7 } }),
           gitInfo && gitInfo.branch || 'unknown branch',
           gitInfo && gitInfo.ahead > 0 && React.createElement('span', { className: 'git-ahead-chip', title: gitInfo.ahead + ' ahead' }, '\u2191' + gitInfo.ahead),
           gitInfo && gitInfo.behind > 0 && React.createElement('span', { className: 'git-behind-chip', title: gitInfo.behind + ' behind' }, '\u2193' + gitInfo.behind)
@@ -347,12 +347,12 @@ var GitPanel = function GitPanel(_ref) {
         onRefresh && React.createElement(
           'button',
           { className: 'git-header-btn', onClick: handleRefresh, title: 'Refresh', disabled: refreshing, 'aria-busy': refreshing },
-          React.createElement('i', { className: 'fas fa-sync-alt' + (refreshing ? ' fa-spin' : '') })
+          React.createElement('i', { className: 'codicon codicon-sync' + (refreshing ? ' codicon-modifier-spin' : '') })
         ),
         onClose && React.createElement(
           'button',
           { className: 'git-header-btn', onClick: onClose, title: 'Close panel' },
-          React.createElement('i', { className: 'fas fa-times' })
+          React.createElement('i', { className: 'codicon codicon-close' })
         )
       )
     ),
@@ -372,7 +372,7 @@ var GitPanel = function GitPanel(_ref) {
           React.createElement(
             'span',
             { className: 'git-redmine-section-label' },
-            React.createElement('i', { className: 'fas ' + (redmineExpanded ? 'fa-chevron-down' : 'fa-chevron-right'), style: { width: '14px', fontSize: '10px' } }),
+            React.createElement('i', { className: 'codicon ' + (redmineExpanded ? 'codicon-chevron-down' : 'codicon-chevron-right'), style: { width: '14px', fontSize: '10px' } }),
             '\u2002Redmine',
             redmineTicketId && React.createElement('span', { className: 'git-section-count', style: { marginLeft: '4px' } }, '#' + redmineTicketId)
           ),
@@ -390,7 +390,7 @@ var GitPanel = function GitPanel(_ref) {
             ? React.createElement('div', { className: 'git-empty' }, 'No matching ticket found in branch commits.')
             : redmineError
               ? React.createElement('div', { className: 'git-redmine-error' },
-                  React.createElement('i', { className: 'fas fa-exclamation-circle', style: { marginRight: '6px', color: '#f48771' } }),
+                  React.createElement('i', { className: 'codicon codicon-error', style: { marginRight: '6px', color: '#f48771' } }),
                   redmineError
                 )
               : redmineIssue
@@ -421,7 +421,7 @@ var GitPanel = function GitPanel(_ref) {
         React.createElement(
           'div',
           { className: 'git-section-title-main hoverable', onClick: function () { setLocalExpanded(!localExpanded); } },
-          React.createElement('i', { className: 'fas ' + (localExpanded ? 'fa-chevron-down' : 'fa-chevron-right'), style: { width: '14px', fontSize: '10px' } }),
+          React.createElement('i', { className: 'codicon ' + (localExpanded ? 'codicon-chevron-down' : 'codicon-chevron-right'), style: { width: '14px', fontSize: '10px' } }),
           ' Local Changes\u2002',
           React.createElement('span', { className: 'git-section-count' }, workingTree.length)
         ),
@@ -432,7 +432,7 @@ var GitPanel = function GitPanel(_ref) {
             title: 'View all local changes',
             onClick: function (e) { e.stopPropagation(); onOpenAllChanges && onOpenAllChanges('local', 'Local Changes'); }
           },
-          React.createElement('i', { className: 'fas fa-layer-group' })
+          React.createElement('i', { className: 'codicon codicon-layers' })
         )
       ),
       localExpanded && React.createElement(
@@ -454,7 +454,7 @@ var GitPanel = function GitPanel(_ref) {
         React.createElement(
           'div',
           { className: 'git-section-title-main hoverable', onClick: function () { setBranchExpanded(!branchExpanded); } },
-          React.createElement('i', { className: 'fas ' + (branchExpanded ? 'fa-chevron-down' : 'fa-chevron-right'), style: { width: '14px', fontSize: '10px' } }),
+          React.createElement('i', { className: 'codicon ' + (branchExpanded ? 'codicon-chevron-down' : 'codicon-chevron-right'), style: { width: '14px', fontSize: '10px' } }),
           ' Changes in Branch\u2002',
           React.createElement('span', { className: 'git-section-count' }, unpushedFiles.length)
         ),
@@ -465,7 +465,7 @@ var GitPanel = function GitPanel(_ref) {
             title: 'View all branch changes',
             onClick: function (e) { e.stopPropagation(); onOpenAllChanges && onOpenAllChanges('branch', 'Changes in Branch'); }
           },
-          React.createElement('i', { className: 'fas fa-layer-group' })
+          React.createElement('i', { className: 'codicon codicon-layers' })
         )
       ),
       branchExpanded && React.createElement(
@@ -499,7 +499,7 @@ var GitPanel = function GitPanel(_ref) {
       React.createElement(
         'div',
         { className: 'git-section-title hoverable', onClick: function () { setHistoryExpanded(!historyExpanded); } },
-        React.createElement('i', { className: 'fas ' + (historyExpanded ? 'fa-chevron-down' : 'fa-chevron-right'), style: { width: '14px', fontSize: '10px' } }),
+        React.createElement('i', { className: 'codicon ' + (historyExpanded ? 'codicon-chevron-down' : 'codicon-chevron-right'), style: { width: '14px', fontSize: '10px' } }),
         ' History\u2002',
         React.createElement('span', { className: 'git-section-count' }, branchCommits.length)
       ),

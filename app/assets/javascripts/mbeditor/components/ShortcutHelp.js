@@ -49,13 +49,13 @@ var ShortcutHelp = function ShortcutHelp(_ref) {
         React.createElement(
           'span',
           { className: 'shelp-title' },
-          React.createElement('i', { className: 'fas fa-keyboard', style: { marginRight: '8px' } }),
+          React.createElement('i', { className: 'codicon codicon-keyboard', style: { marginRight: '8px' } }),
           'Keyboard Shortcuts & Help'
         ),
         React.createElement(
           'button',
           { className: 'shelp-close', onClick: onClose, 'aria-label': 'Close help' },
-          React.createElement('i', { className: 'fas fa-times' })
+          React.createElement('i', { className: 'codicon codicon-close' })
         )
       ),
 

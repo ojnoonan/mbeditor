@@ -50,7 +50,7 @@ var CollapsibleSection = function CollapsibleSection(_ref) {
         className: "collapsible-header" + (collapsible ? "" : " collapsible-header-static"),
         onClick: collapsible ? toggleCollapsed : undefined
       },
-      collapsible && React.createElement("i", { className: "collapsible-toggle fas fa-chevron-" + (localCollapsed ? 'right' : 'down') }),
+      collapsible && React.createElement("i", { className: "collapsible-toggle codicon codicon-chevron-" + (localCollapsed ? 'right' : 'down') }),
       icon && React.createElement("i", { className: "collapsible-icon " + icon }),
       React.createElement(
         "span",

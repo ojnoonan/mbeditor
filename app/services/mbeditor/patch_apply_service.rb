@@ -70,6 +70,26 @@ module Mbeditor
       { ok: conflicts.empty?, files: files, output: "", patch: patch, export_branches: export_branches(patch) }
     end
 
+    # Stores each modified file's post-image so the next patch of a series, whose
+    # `index` base is this one's result, can be 3-way merged even when this one
+    # was skipped. Bases come from the store or the workspace; a no-op once
+    # known. Never raises: a patch that does not parse is judged at apply time.
+    def learn(raw_patch)
+      store = AiBlobStore.new(@root)
+      diff_sections(normalize(raw_patch)).each do |sec|
+        old, new = sec.match(/^index (\h{7,40})\.\.(\h{7,40})/)&.captures
+        rel = sec[%r{\Adiff --git a/(.+) b/\1$}, 1]
+        next if rel.nil? || old.match?(/\A0+\z/) || store.find(new)
+
+        path = File.join(@root, rel)
+        base_bytes = store.find(old) || (File.binread(path) if File.file?(path) && !File.symlink?(path) && AiBlobStore.sha(File.binread(path)).start_with?(old))
+        target = base_bytes && post_image(sec, rel, base_bytes)
+        store.put(target) if target && AiBlobStore.sha(target).start_with?(new)
+      end
+    rescue StandardError
+      nil
+    end
+
     private
 
     def diff_sections(patch)
@@ -231,14 +251,7 @@ module Mbeditor
       base_bytes = old && !old.match?(/\A0+\z/) && store.find(old)
       return [nil, NO_BASE] unless base_bytes
 
-      target = Dir.mktmpdir("mbeditor_merge_") do |dir|
-        dest = File.join(dir, file[:path])
-        FileUtils.mkdir_p(File.dirname(dest))
-        File.binwrite(dest, base_bytes)
-        args = section_args(GIT_APPLY, section, "--check", chdir: dir) or return [nil, NO_BASE]
-        run!(args, section, chdir: dir)
-        File.binread(dest)
-      end
+      target = post_image(section, file[:path], base_bytes) or return [nil, NO_BASE]
       store.put(target)
 
       current = File.binread(File.join(@root, file[:path]))
@@ -247,6 +260,19 @@ module Mbeditor
       three_way(file, current, base_bytes, target, merged)
     rescue SystemCallError => e
       [nil, e.message]
+    end
+
+    # The file as the patch leaves it, applied to +base_bytes+ in a scratch
+    # directory; nil when the patch does not apply to that base.
+    def post_image(section, rel, base_bytes)
+      Dir.mktmpdir("mbeditor_merge_") do |dir|
+        dest = File.join(dir, rel)
+        FileUtils.mkdir_p(File.dirname(dest))
+        File.binwrite(dest, base_bytes)
+        args = section_args(GIT_APPLY, section, "--check", chdir: dir) or return nil
+        run!(args, section, chdir: dir)
+        File.binread(dest)
+      end
     end
 
     def three_way(file, current, base_bytes, target, merged)

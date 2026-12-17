@@ -807,6 +807,25 @@ var EditorPanel = function EditorPanel(_ref) {
       run: function() { EditorStore.setState({ isPastePlaceVisible: true }); }
     });
 
+    // Cmd/Ctrl+L: the selected lines (the cursor's line when nothing is
+    // selected) become a reference in the AI panel's next message. A selection
+    // ending at column 1 of a line does not take that line.
+    var addToAiDisposable = editor.addAction({
+      id: 'mbeditor.addToAiMessage',
+      label: 'Add to AI message',
+      contextMenuGroupId: 'navigation',
+      contextMenuOrder: 1.8,
+      keybindings: [window.monaco.KeyMod.CtrlCmd | window.monaco.KeyCode.KeyL],
+      run: function(ed) {
+        var model = ed.getModel();
+        var sel = ed.getSelection();
+        var path = model && model._mbeditorPath;
+        if (!sel || !path || path.indexOf('://') >= 0 || !window.MbeditorAiAddRef) return;
+        var end = sel.endLineNumber > sel.startLineNumber && sel.endColumn === 1 ? sel.endLineNumber - 1 : sel.endLineNumber;
+        window.MbeditorAiAddRef({ type: 'lines', path: path, start: sel.startLineNumber, end: end });
+      }
+    });
+
     // No custom "Format Document" action: Ruby now has a real formatting
     // provider, so Monaco contributes that context-menu entry itself, and a
     // second one of our own showed up as a duplicate. Languages with no
@@ -1155,6 +1174,7 @@ var EditorPanel = function EditorPanel(_ref) {
       if (formatActionDisposable) formatActionDisposable.dispose();
       runTestAtCursorDisposable.dispose();
       pastePlaceDisposable.dispose();
+      addToAiDisposable.dispose();
       columnSelectDisposable.dispose();
       contentDisposable.dispose();
       EditorStore.setState({ canUndo: false, canRedo: false });
@@ -2234,7 +2254,7 @@ var EditorPanel = function EditorPanel(_ref) {
     return React.createElement(
       'div',
       { className: 'monaco-container file-not-found-overlay' },
-      React.createElement('i', { className: 'fas fa-exclamation-circle file-not-found-icon' }),
+      React.createElement('i', { className: 'codicon codicon-error file-not-found-icon' }),
       React.createElement('p', { className: 'file-not-found-title' }, 'File not available on this branch'),
       React.createElement('p', { className: 'file-not-found-path' }, tab.path)
     );
@@ -2293,7 +2313,7 @@ var EditorPanel = function EditorPanel(_ref) {
       if (i > 0) {
         nodes.push(React.createElement('i', {
           key: 'sep-' + i,
-          className: 'fas fa-chevron-right ide-breadcrumb-sep',
+          className: 'codicon codicon-chevron-right ide-breadcrumb-sep',
           'aria-hidden': 'true'
         }));
       }
@@ -2302,7 +2322,7 @@ var EditorPanel = function EditorPanel(_ref) {
           'span',
           { key: 'seg-' + i, className: 'ide-breadcrumb-file' },
           React.createElement('i', {
-            className: (window.getFileIcon ? window.getFileIcon(path) : 'far fa-file-code') + ' ide-breadcrumb-file-icon',
+            className: (window.getFileIcon ? window.getFileIcon(path) : 'codicon codicon-file-code') + ' ide-breadcrumb-file-icon',
             'aria-hidden': 'true'
           }),
           seg
@@ -2401,7 +2421,7 @@ var EditorPanel = function EditorPanel(_ref) {
           onClick: function() { if (onShowHistory) onShowHistory(tab.path); },
           title: 'File History'
         },
-        React.createElement('i', { className: 'fas fa-history', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
+        React.createElement('i', { className: 'codicon codicon-history', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
         editorPrefs.toolbarLabels && React.createElement('span', { className: 'ide-toolbar-label' }, 'History')
       ),
       hasOutline && React.createElement(
@@ -2456,7 +2476,7 @@ var EditorPanel = function EditorPanel(_ref) {
           },
           title: isTestOutline ? 'Jump to Outline' : 'Jump to Method'
         },
-        React.createElement('i', { className: 'fas fa-list-ul', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
+        React.createElement('i', { className: 'codicon codicon-list-unordered', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
         editorPrefs.toolbarLabels && React.createElement('span', { className: 'ide-toolbar-label' }, isTestOutline ? 'Outline' : 'Methods')
       ),
       gitAvailable && React.createElement(
@@ -2466,7 +2486,7 @@ var EditorPanel = function EditorPanel(_ref) {
           onClick: function() { setIsBlameVisible(function(prev) { return !prev; }); },
           title: 'Toggle Git Blame'
         },
-        React.createElement('i', { className: 'fas fa-shoe-prints', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
+        React.createElement('i', { className: 'codicon codicon-person', style: { marginRight: editorPrefs.toolbarLabels ? '5px' : 0, flexShrink: 0 } }),
         editorPrefs.toolbarLabels && React.createElement('span', { className: 'ide-toolbar-label' }, isBlameLoading ? 'Loading...' : 'Blame')
       ),
     ),
@@ -2474,7 +2494,7 @@ var EditorPanel = function EditorPanel(_ref) {
       'div', { className: 'mb-conflict-banner' },
       React.createElement(
         'span', { className: 'mb-conflict-count' },
-        React.createElement('i', { className: 'fas fa-code-merge' }),
+        React.createElement('i', { className: 'codicon codicon-git-merge' }),
         ' ',
         conflictCount,
         ' merge conflict',
@@ -2651,7 +2671,7 @@ var EditorPanel = function EditorPanel(_ref) {
               var visibility = null;
               var visibilityStartLine = null;
               var visibilityRows = [];
-              var icons = { method: 'fa-code', suite: 'fa-layer-group', test: 'fa-flask' };
+              var icons = { method: 'codicon-code', suite: 'codicon-layers', test: 'codicon-beaker' };
 
               function activateEntry(entry) {
                 setMethodsOpen(false);
@@ -2704,7 +2724,7 @@ var EditorPanel = function EditorPanel(_ref) {
                   },
                   React.createElement('span', { className: 'ide-methods-dropdown-line' }, entry.line),
                   React.createElement('i', {
-                    className: 'fas ' + (icons[entry.kind] || icons.method) + ' ide-outline-entry-icon',
+                    className: 'codicon ' + (icons[entry.kind] || icons.method) + ' ide-outline-entry-icon',
                     'aria-hidden': 'true'
                   }),
                   React.createElement('span', { className: 'ide-outline-entry-name' }, entry.name)

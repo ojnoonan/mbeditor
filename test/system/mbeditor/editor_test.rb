@@ -1231,7 +1231,7 @@ module Mbeditor
       JS
 
       find("button[title='Refresh']").click
-      assert_selector "button[title='Refresh'] i.fa-spin", wait: 5
+      assert_selector "button[title='Refresh'] i.codicon-modifier-spin", wait: 5
     ensure
       Mbeditor.configure do |c|
         c.workspace_root = previous_workspace

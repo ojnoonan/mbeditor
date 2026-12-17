@@ -77,11 +77,15 @@ const workers = {
   'css.worker': `${esm}/language/css/css.worker.js`,
   'html.worker': `${esm}/language/html/html.worker.js`,
   'ts.worker': `${esm}/language/typescript/ts.worker.js`,
+  'yaml.worker': resolve(root, 'node_modules/monaco-yaml/yaml.worker.js'),
 };
 for (const [name, entry] of Object.entries(workers)) {
   await esbuild.build({
     ...shared,
     entryPoints: [entry],
+    // monaco-worker-manager (yaml worker) imports a path Monaco's `exports`
+    // map does not expose; point it at the same file under the real layout.
+    alias: { 'monaco-editor/esm/vs/editor/editor.worker.js': `${esm}/editor/editor.worker.js` },
     outfile: resolve(outdir, `${name}.js`),
   });
 }
@@ -99,9 +103,20 @@ copyFileSync(
   resolve(outdir, 'monaco-vim.js'),
 );
 
-// 4. VERSIONS stamp — records exactly which package versions produced the
+// 4. OpenAPI support — monaco-yaml + the OpenAPI JSON Schemas, one lazy IIFE
+// (window.MbeditorOpenApi) loaded on the first OpenAPI file. monaco-yaml never
+// imports monaco-editor, so there is no second Monaco instance to worry about.
+await esbuild.build({
+  ...shared,
+  entryPoints: [resolve(here, 'openapi.entry.js')],
+  alias: { 'monaco-worker-manager': resolve(here, 'worker-manager-compat.js') },
+  globalName: 'MbeditorOpenApi',
+  outfile: resolve(outdir, 'openapi.js'),
+});
+
+// 5. VERSIONS stamp — records exactly which package versions produced the
 // committed artifacts, so they can be audited against package.json.
-const versions = ['monaco-editor', 'monaco-vim', 'esbuild', 'dompurify']
+const versions = ['monaco-editor', 'monaco-vim', 'monaco-yaml', '@apidevtools/openapi-schemas', 'esbuild', 'dompurify']
   .map((pkg) => {
     const { version } = JSON.parse(
       readFileSync(resolve(root, 'node_modules', pkg, 'package.json'), 'utf8'),

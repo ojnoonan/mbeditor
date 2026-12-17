@@ -74,14 +74,14 @@ module Mbeditor
       end
 
       test "the assets the editor page loads are not blocked either" do
-        # The shell is inert without these, and they live outside the mount, so
-        # an mbeditor-path-only guard left the editor unable to boot.
+        # The shell is inert without these; the engine serves them under its
+        # mount so the mount guard covers them.
         middleware, reached = build(raising: true)
 
-        status, = middleware.call(env_for("/assets/mbeditor/application.js"))
+        status, = middleware.call(env_for("/mbeditor/assets/mbeditor/application.js"))
 
         assert_equal 200, status
-        assert_equal ["/assets/mbeditor/application.js"], reached
+        assert_equal ["/mbeditor/assets/mbeditor/application.js"], reached
       end
 
       test "the action cable endpoint is not blocked" do

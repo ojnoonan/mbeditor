@@ -19,7 +19,7 @@ module Mbeditor
         # The engine root stays loud (see the class comment); only the rest of
         # mbeditor's own traffic is quieted.
         quiet = !root_request?(env, path) &&
-                (mbeditor_request?(path) || cable_request?(path) || editor_asset_request?(env, path))
+                (mbeditor_request?(path) || cable_request?(path))
         return @app.call(env) unless quiet
 
         # Silence to WARN, not the default ERROR. The point is to hide Rails'
@@ -48,16 +48,6 @@ module Mbeditor
 
       def cable_request?(path)
         path == "/cable" || path.start_with?("/cable/")
-      end
-      # Silence asset pipeline requests that belong to the editor:
-      # - /assets/mbeditor/... is always an editor asset (CSS/JS bundle)
-      # - other /assets/... requests are silenced only when the browser is
-      #   currently on the editor page (Referer contains /mbeditor)
-      def editor_asset_request?(env, path)
-        return true if path.start_with?("/assets/mbeditor/")
-        return false unless path.start_with?("/assets/")
-
-        env["HTTP_REFERER"].to_s.include?("/mbeditor")
       end
 
       def root_request?(env, path)

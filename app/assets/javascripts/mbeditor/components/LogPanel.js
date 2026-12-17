@@ -97,7 +97,7 @@ var LogPanel = function LogPanel(_ref) {
     React.createElement(
       'div',
       { className: 'ide-log-header' },
-      React.createElement('i', { className: 'fas fa-stream' }),
+      React.createElement('i', { className: 'codicon codicon-list-flat' }),
       React.createElement('span', { className: 'ide-log-title' }, 'Rails log'),
       React.createElement('input', {
         className: 'ide-log-filter',
@@ -110,11 +110,11 @@ var LogPanel = function LogPanel(_ref) {
       React.createElement('button', {
         type: 'button', className: 'ide-log-btn',
         title: 'Clear', onClick: function () { LogService.clear(); }
-      }, React.createElement('i', { className: 'fas fa-ban' })),
+      }, React.createElement('i', { className: 'codicon codicon-circle-slash' })),
       React.createElement('button', {
         type: 'button', className: 'ide-log-btn',
         title: 'Close', onClick: onClose
-      }, React.createElement('i', { className: 'fas fa-times' }))
+      }, React.createElement('i', { className: 'codicon codicon-close' }))
     ),
     React.createElement(
       'div',

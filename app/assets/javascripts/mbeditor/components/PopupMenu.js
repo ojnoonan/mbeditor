@@ -5,7 +5,7 @@
 //
 //   <PopupMenu label="File actions" onDismiss={close} keyboard={openedByKey}
 //              style={{left, top}} className="context-menu">
-//     <MenuItem icon="far fa-file" label="New File" onClick={...} />
+//     <MenuItem icon="codicon codicon-file" label="New File" onClick={...} />
 //     <MenuSeparator />
 //   </PopupMenu>
 //

@@ -111,6 +111,10 @@ module Mbeditor
 
       subscribe_to_exceptions if Rails.env.development? && cfg.exception_capture != false
 
+      if Rails.env.development? && cfg.annotate_views
+        ActiveSupport.on_load(:action_view) { ActionView::Base.annotate_rendered_view_with_filenames = true }
+      end
+
       if cfg.workspace_root.present? && !File.directory?(cfg.workspace_root.to_s)
         raise ArgumentError, "[mbeditor] config.workspace_root is set to '#{cfg.workspace_root}' but that path is not a directory"
       end
@@ -133,32 +137,6 @@ module Mbeditor
           Rails.logger.warn("[mbeditor] redmine_enabled is true but redmine_api_key is not configured")
         end
       end
-    end
-
-    initializer "mbeditor.assets.precompile" do |app|
-      app.config.assets.precompile += %w[
-        mbeditor/application.css
-        mbeditor/application.js
-        fontawesome.min.css
-        react.min.js
-        react-dom.min.js
-        axios.min.js
-        lodash.min.js
-        yjs-collab.js
-        minisearch.min.js
-        marked.min.js
-        prettier-standalone.js
-        prettier-plugin-babel.js
-        prettier-plugin-estree.js
-        prettier-plugin-html.js
-        prettier-plugin-postcss.js
-        prettier-plugin-markdown.js
-        emmet.js
-        monaco-themes-bundle.js
-        fa-brands-400.woff2
-        fa-regular-400.woff2
-        fa-solid-900.woff2
-      ]
     end
 
     # Records controller exceptions into ExceptionLog and pushes them to any

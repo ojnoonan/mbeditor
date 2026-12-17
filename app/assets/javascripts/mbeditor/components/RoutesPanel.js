@@ -83,7 +83,7 @@ function RoutesPanel(props) {
       React.createElement('div', { className: 'search-input-adornments' },
         React.createElement('button', {
           type: 'button', className: 'search-adornment-btn', title: 'Refresh', onClick: load
-        }, React.createElement('i', { className: 'fas fa-sync-alt' }))
+        }, React.createElement('i', { className: 'codicon codicon-sync' }))
       )
     ),
     body

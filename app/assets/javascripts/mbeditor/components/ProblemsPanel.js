@@ -18,9 +18,9 @@ var ProblemsPanel = (function () {
   // difference in a list this dense.
   var SEVERITY_KIND = { 8: 'error', 4: 'warning', 2: 'info', 1: 'info' };
   var SEVERITY_ICON = {
-    error: 'fa-bug',
-    warning: 'fa-exclamation-triangle',
-    info: 'fa-info-circle'
+    error: 'codicon-bug',
+    warning: 'codicon-warning',
+    info: 'codicon-info'
   };
   var SEVERITY_LABEL = { error: 'Error', warning: 'Warning', info: 'Info' };
   // RuboCop's own severity names (the /rubocop JSON carries strings, not the
@@ -59,9 +59,9 @@ var ProblemsPanel = (function () {
     return React.createElement(
       'div',
       { className: 'ide-problems-file-name' },
-      React.createElement('i', { className: 'fas fa-chevron-down', 'aria-hidden': 'true' }),
+      React.createElement('i', { className: 'codicon codicon-chevron-down', 'aria-hidden': 'true' }),
       React.createElement('i', {
-        className: (window.getFileIcon ? window.getFileIcon(parts.base) : 'far fa-file-code'),
+        className: (window.getFileIcon ? window.getFileIcon(parts.base) : 'codicon codicon-file-code'),
         'aria-hidden': 'true'
       }),
       React.createElement('span', null, parts.base),
@@ -345,7 +345,7 @@ var ProblemsPanel = (function () {
                 'aria-pressed': on ? 'true' : 'false',
                 onClick: function () { toggleSeverity(s.kind); }
               },
-              React.createElement('i', { className: 'fas ' + SEVERITY_ICON[s.kind] }),
+              React.createElement('i', { className: 'codicon ' + SEVERITY_ICON[s.kind] }),
               React.createElement('span', null, s.count)
             );
           })
@@ -366,7 +366,7 @@ var ProblemsPanel = (function () {
             title: 'Run rubocop over the whole workspace',
             onClick: function () { runRubocop('check'); }
           },
-            React.createElement('i', { className: running === 'check' ? 'fas fa-spinner fa-spin' : 'fas fa-play' })),
+            React.createElement('i', { className: running === 'check' ? 'codicon codicon-loading codicon-modifier-spin' : 'codicon codicon-play' })),
           React.createElement('button', {
             type: 'button', className: 'ide-icon-btn',
             // Nothing to correct until a run says so, and rerunning `-a` on a
@@ -379,7 +379,7 @@ var ProblemsPanel = (function () {
                 : 'Run RuboCop first',
             onClick: function () { runRubocop('autocorrect'); }
           },
-            React.createElement('i', { className: running === 'autocorrect' ? 'fas fa-spinner fa-spin' : 'fas fa-magic' })),
+            React.createElement('i', { className: running === 'autocorrect' ? 'codicon codicon-loading codicon-modifier-spin' : 'codicon codicon-wand' })),
           React.createElement('button', {
             type: 'button', className: 'ide-icon-btn',
             disabled: !workspace || !(workspace.files || []).length,
@@ -388,12 +388,12 @@ var ProblemsPanel = (function () {
               : 'Run RuboCop first',
             onClick: openAllOffending
           },
-            React.createElement('i', { className: 'fas fa-folder-open' }))
+            React.createElement('i', { className: 'codicon codicon-folder-opened' }))
         ),
         React.createElement('button', {
           type: 'button', className: 'ide-icon-btn',
           title: 'Close', onClick: onClose
-        }, React.createElement('i', { className: 'fas fa-times' }))
+        }, React.createElement('i', { className: 'codicon codicon-close' }))
       ),
       React.createElement(
         'div',
@@ -423,7 +423,7 @@ var ProblemsPanel = (function () {
                           onClick: function () { if (onOpenFile) onOpenFile(file.path, o.line, o.column); }
                         },
                         React.createElement('i', {
-                          className: 'fas ' + SEVERITY_ICON[kind] + ' ide-problems-icon', 'aria-hidden': 'true'
+                          className: 'codicon ' + SEVERITY_ICON[kind] + ' ide-problems-icon', 'aria-hidden': 'true'
                         }),
                         React.createElement('span', { className: 'ide-problems-msg' }, o.message),
                         React.createElement('span', { className: 'ide-problems-source' }, o.copName),
@@ -440,13 +440,13 @@ var ProblemsPanel = (function () {
           React.createElement(
             'div',
             { className: 'ide-problems-file-name' },
-            React.createElement('i', { className: 'fas fa-bolt', 'aria-hidden': 'true' }),
+            React.createElement('i', { className: 'codicon codicon-zap', 'aria-hidden': 'true' }),
             ' Exceptions',
             React.createElement('span', { className: 'ide-problems-file-count' }, exceptions.length),
             React.createElement('button', {
               type: 'button', className: 'ide-problems-btn ide-problems-clear',
               title: 'Clear recorded exceptions', onClick: clearExceptions
-            }, React.createElement('i', { className: 'fas fa-times' }))
+            }, React.createElement('i', { className: 'codicon codicon-close' }))
           ),
           exceptions.map(function (ex) {
             return React.createElement(
@@ -455,7 +455,7 @@ var ProblemsPanel = (function () {
               React.createElement(
                 'div',
                 { className: 'ide-problems-item ide-problems-item-error ide-problems-exception-head' },
-                React.createElement('i', { className: 'fas fa-bolt ide-problems-icon', 'aria-hidden': 'true' }),
+                React.createElement('i', { className: 'codicon codicon-zap ide-problems-icon', 'aria-hidden': 'true' }),
                 React.createElement('span', { className: 'ide-problems-msg' }, ex.klass + ': ' + ex.message),
                 (ex.controller || ex.path) && React.createElement(
                   'span',
@@ -518,7 +518,7 @@ var ProblemsPanel = (function () {
                         }
                       },
                       React.createElement('i', {
-                        className: 'fas ' + SEVERITY_ICON[kind] + ' ide-problems-icon',
+                        className: 'codicon ' + SEVERITY_ICON[kind] + ' ide-problems-icon',
                         'aria-hidden': 'true'
                       }),
                       React.createElement('span', { className: 'ide-problems-msg' }, marker.message),

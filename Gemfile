@@ -15,6 +15,9 @@ gem 'puma'
 # could fail CI with no code change. Bump deliberately.
 gem 'rubocop', '~> 1.86.0', require: false
 gem 'rubocop-rails',      require: false
+# The dummy app is a Sprockets host. mbeditor serves its own assets and needs
+# no pipeline; this proves it coexists with one.
+gem 'sprockets-rails'
 gem 'webmock',            require: false
 
 # Host-provided in production; here only to exercise the optional integrations

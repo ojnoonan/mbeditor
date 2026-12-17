@@ -38,6 +38,19 @@ module Mbeditor
     RAW_AS_TEXT_EXTENSIONS = %w[.html .htm .xhtml .xml].freeze
     before_action :reject_oversized_import, only: :import
 
+    # Linting and ruby-lsp fire on every typing pause and cursor move, and
+    # neither is parallel: rubocop --server and ruby-lsp each answer one request
+    # at a time. Every extra request only queues, holding a Puma thread while it
+    # does (a default Rails app has three). A few of them were enough to leave
+    # opening a file, a 2 ms read, waiting seconds for a thread. Past these
+    # slots the request is turned away at once instead.
+    # ponytail: fixed count sized for Puma's 3-thread default; derive it from
+    # the server's max_threads if a host ever runs fewer.
+    INTELLIGENCE_SLOTS = Concurrent::Semaphore.new(2)
+    AI_SELECTION_MAX_PATHS = 5000
+    AI_SELECTION_MAX_GROUPS = 50
+    around_action :limit_intelligence_requests, only: %i[lint ruby_lsp]
+
     class << self
       # Small (path, mtime) => total-line-count cache so windowed reads of big
       # files don't re-read the whole file just to report total_lines.
@@ -403,13 +416,13 @@ module Mbeditor
     # GET /mbeditor/ai_selection — the saved export folders (nil before the
     # first save) and the paths the picker must not offer.
     def ai_selection
-      render json: { dirs: editor_state_service.read_ai_selection, hidden: AiBundleService.hidden_paths(workspace_root) }
+      render json: { dirs: editor_state_service.read_ai_selection, groups: editor_state_service.read_ai_selection_groups, hidden: AiBundleService.hidden_paths(workspace_root) }
     end
 
-    # POST /mbeditor/ai_selection — JSON { dirs: [...] }
+    # POST /mbeditor/ai_selection — JSON { dirs: [...], groups?: [{ id, label, paths, notes }] }
     def save_ai_selection
-      dirs = Array(params[:dirs]).grep(String).first(5000)
-      editor_state_service.write_ai_selection(dirs)
+      dirs = ai_selection_paths(params[:dirs])
+      editor_state_service.write_ai_selection(dirs, ai_selection_groups(params.to_unsafe_h[:groups]))
       render json: { ok: true }
     rescue EditorStateService::PayloadTooLargeError
       render json: { error: "State payload too large" }, status: :content_too_large
@@ -420,7 +433,7 @@ module Mbeditor
       render json: { queue: editor_state_service.read_ai_queue }
     end
 
-    # POST /mbeditor/ai_queue — JSON { queue: [{ name, patch, status, appliedAt? }] }
+    # POST /mbeditor/ai_queue — JSON { queue: [{ name, patch, status, appliedAt?, round? }] }
     def save_ai_queue
       raw = params.to_unsafe_h[:queue]
       unless raw.is_a?(Array) && raw.all?(Hash)
@@ -430,12 +443,38 @@ module Mbeditor
       entries = raw.first(EditorStateService::AI_QUEUE_MAX_ENTRIES).map do |e|
         entry = %w[name patch status].to_h { |k| [k, e[k].is_a?(String) ? e[k] : ""] }
         entry["appliedAt"] = e["appliedAt"] if e["appliedAt"].is_a?(String)
+        entry["round"] = e["round"] if e["round"].is_a?(String)
         entry
       end
       editor_state_service.write_ai_queue(entries)
+      learn_queued_patches(entries)
       render json: { ok: true }
     rescue EditorStateService::PayloadTooLargeError
       render json: { error: "Queue too large" }, status: :content_too_large
+    end
+
+    # GET /mbeditor/ai_thread — the AI panel's rounds ([] before a save).
+    def ai_thread
+      render json: { rounds: editor_state_service.read_ai_thread }
+    end
+
+    # POST /mbeditor/ai_thread — JSON { rounds: [{ id, task, refs, createdAt?, bundleName? }] }
+    def save_ai_thread
+      raw = params.to_unsafe_h[:rounds]
+      unless raw.is_a?(Array) && raw.all?(Hash)
+        return render json: { error: "rounds must be an array of objects" }, status: :unprocessable_content
+      end
+
+      rounds = raw.first(EditorStateService::AI_THREAD_MAX_ROUNDS).map do |r|
+        round = %w[id task].to_h { |k| [k, r[k].is_a?(String) ? r[k] : ""] }
+        %w[createdAt bundleName].each { |k| round[k] = r[k] if r[k].is_a?(String) }
+        round["refs"] = Array(r["refs"]).filter_map { |ref| ai_ref(ref) }
+        round
+      end
+      editor_state_service.write_ai_thread(rounds)
+      render json: { ok: true }
+    rescue EditorStateService::PayloadTooLargeError
+      render json: { error: "Thread too large" }, status: :content_too_large
     end
 
     # GET /mbeditor/ai_prompt — the editable guidance part of the AI prompt.
@@ -462,11 +501,12 @@ module Mbeditor
     # apply that finds one writes nothing and is a 422. Non-GET, so
     # verify_mbeditor_client guards it.
     def apply_patch
-      cast = ActiveModel::Type::Boolean.new
-      check = cast.cast(params.fetch(:check, true))
+      # Not ActiveModel::Type::Boolean: a host without ActiveRecord never loads ActiveModel.
+      truthy = ->(v) { [true, "true", "1", "t", "on"].include?(v.is_a?(String) ? v.downcase : v) }
+      check = truthy.call(params.fetch(:check, true))
       root = workspace_root.to_s
       result = PatchApplyService.new(workspace_root).call(
-        params[:patch].to_s, check: check, skip_conflicts: cast.cast(params[:skip_conflicts]) == true,
+        params[:patch].to_s, check: check, skip_conflicts: truthy.call(params[:skip_conflicts]),
                              blocked: ->(rel) { path_blocked_for_operations?(File.join(root, rel)) }
       )
       unless check
@@ -671,6 +711,22 @@ module Mbeditor
       render json: JsGlobalsService.call(workspace_root)
     rescue StandardError => e
       render json: { ok: false, error: e.message }, status: :unprocessable_content
+    end
+
+    # GET /mbeditor/component_sources?names[]=CancelButton
+    # Where each named JS component is declared, from the same top-level
+    # declaration index /js_globals serves, plus its react-manifest-rails
+    # bundle when the host has that gem. Unknown names are left out.
+    def component_sources
+      names = Array(params[:names]).grep(String).first(10)
+      declared = JsGlobalsService.call(workspace_root)[:symbols].select { |s| s[:file] }.index_by { |s| s[:name] }
+      bundles = react_manifest_bundles
+      render json: names.each_with_object({}) { |name, out|
+        decl = declared[name]
+        entry = decl && resolve_path(decl[:file]) ? { path: decl[:file], line: decl[:line] } : {}
+        entry[:bundle] = bundles[name].to_s if bundles[name]
+        out[name] = entry unless entry.empty?
+      }
     end
 
     # GET /mbeditor/js_program
@@ -1388,6 +1444,70 @@ module Mbeditor
 
     private
 
+    # react-manifest-rails' component => bundle map. A missing, stale or broken
+    # gem only costs the bundle names, never the endpoint.
+    def react_manifest_bundles
+      return {} unless defined?(::ReactManifest::ComponentIndex)
+
+      ::ReactManifest::ComponentIndex.maps(::ReactManifest.configuration)[:symbol_to_bundle] || {}
+    rescue StandardError, LoadError
+      {}
+    end
+
+    # A thread reference, whitelisted per type; anything else is dropped.
+
+    # Workspace-relative strings that resolve inside the workspace; anything else is dropped.
+    def ai_selection_paths(raw)
+      Array(raw).grep(String).select { |p| p.length <= 1024 && !p.start_with?("/") && resolve_path(p) }.first(AI_SELECTION_MAX_PATHS)
+    end
+
+    def ai_selection_groups(raw)
+      return nil unless raw.is_a?(Array)
+
+      raw.grep(Hash).first(AI_SELECTION_MAX_GROUPS).map do |g|
+        notes = g["notes"].is_a?(Hash) ? g["notes"].select { |k, v| k.is_a?(String) && v.is_a?(String) }.first(AI_SELECTION_MAX_PATHS).to_h { |k, v| [k, v[0, 200]] } : {}
+        { "id" => g["id"].to_s[0, 100], "label" => g["label"].to_s[0, 100], "paths" => ai_selection_paths(g["paths"]), "notes" => notes }
+      end
+    end
+
+    def ai_ref(ref)
+      return unless ref.is_a?(Hash)
+
+      case ref["type"]
+      when "file"
+        { "type" => "file", "path" => ref["path"] } if ref["path"].is_a?(String)
+      when "lines"
+        return unless ref["path"].is_a?(String) && ref["start"].is_a?(Integer) && ref["end"].is_a?(Integer)
+
+        { "type" => "lines", "path" => ref["path"], "start" => ref["start"], "end" => ref["end"] }
+      when "element" then ai_element_ref(ref)
+      end
+    end
+
+    # A live-site pick: { selector, text?, template?, components?: [{ name, path?, line?, bundle? }] }.
+    def ai_element_ref(ref)
+      cap = ->(v, n) { v[0, n] if v.is_a?(String) }
+      return unless (selector = cap.(ref["selector"], 300))
+
+      el = { "type" => "element", "selector" => selector, "text" => cap.(ref["text"], 80),
+             "template" => cap.(ref["template"], 300) }.compact
+      comps = Array(ref["components"]).first(5).filter_map do |c|
+        next unless c.is_a?(Hash) && (name = cap.(c["name"], 100))
+
+        { "name" => name, "path" => cap.(c["path"], 300), "bundle" => cap.(c["bundle"], 100),
+          "line" => (c["line"] if c["line"].is_a?(Integer)) }.compact
+      end
+      el["components"] = comps if comps.any?
+      el
+    end
+
+    # Keeps each queued patch's result as a known base, so skipping one does not
+    # break the next. Twice, because the queue may not be in dependency order.
+    def learn_queued_patches(entries)
+      service = PatchApplyService.new(workspace_root)
+      2.times { entries.each { |e| service.learn(e["patch"]) unless e["patch"].empty? } }
+    end
+
     # Resolve the optional user_name_callback in controller context (like
     # authenticate_with) so the host app can supply a collaboration display name.
     # nil — including any failure or a blank result — falls through to the
@@ -1574,6 +1694,21 @@ module Mbeditor
         content: "",
         missing: true
       }
+    end
+
+    # Format-on-save and the in-process babel check are what a save waits on,
+    # so they never queue for a slot.
+    def limit_intelligence_requests
+      return yield if params[:lsp_method] == "formatting" || params[:language] == "javascript"
+
+      slots = INTELLIGENCE_SLOTS # a code reload replaces the constant mid-request
+      return render(json: { error: "busy", fallback: true }, status: :service_unavailable) unless slots.try_acquire
+
+      begin
+        yield
+      ensure
+        slots.release
+      end
     end
 
     def verify_mbeditor_client

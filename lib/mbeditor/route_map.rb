@@ -20,6 +20,8 @@ module Mbeditor
     post   'ai_selection',    to: 'editors#save_ai_selection'
     get    'ai_queue',        to: 'editors#ai_queue'
     post   'ai_queue',        to: 'editors#save_ai_queue'
+    get    'ai_thread',       to: 'editors#ai_thread'
+    post   'ai_thread',       to: 'editors#save_ai_thread'
     get    'ai_prompt',       to: 'editors#ai_prompt'
     post   'ai_prompt',       to: 'editors#save_ai_prompt'
     post   'apply_patch',     to: 'editors#apply_patch'
@@ -43,6 +45,7 @@ module Mbeditor
     get    'js_members',      to: 'editors#js_members'
     get    'js_globals',      to: 'editors#js_globals'
     get    'js_program',      to: 'editors#js_program'
+    get    'component_sources', to: 'editors#component_sources'
     post   'ruby_lsp',        to: 'editors#ruby_lsp'
   post   'ruby_rename',     to: 'editors#ruby_rename'
   post   'ruby_methods',    to: 'editors#ruby_methods'
@@ -69,6 +72,7 @@ module Mbeditor
     get    'sw.js',                           to: 'editors#pwa_sw',         format: false
     get    'mbeditor-icon.svg',               to: 'editors#pwa_icon',       format: false
     get    'monaco-editor/*asset_path',       to: 'editors#monaco_asset', format: false
+    get    'assets/*path',                    to: 'assets#show',          format: false
     post   'lint',            to: 'editors#lint'
     post   'quick_fix',       to: 'editors#quick_fix'
     post   'format',          to: 'editors#format_file'

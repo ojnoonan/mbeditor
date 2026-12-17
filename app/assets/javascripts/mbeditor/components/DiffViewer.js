@@ -130,7 +130,7 @@ var DiffViewer = function DiffViewer(_ref) {
       React.createElement(
         'div',
         { className: 'ide-diff-title' },
-        React.createElement('i', { className: 'fas fa-file-contract' }),
+        React.createElement('i', { className: 'codicon codicon-diff' }),
           React.createElement(
             'div',
             { className: 'ide-diff-title-info', title: displayPath },
@@ -144,17 +144,17 @@ var DiffViewer = function DiffViewer(_ref) {
         onClose && React.createElement(
           'button',
           { className: 'ide-diff-btn', onClick: onClose, title: 'Close diff (or click × on the tab)' },
-          React.createElement('i', { className: 'fas fa-times' })
+          React.createElement('i', { className: 'codicon codicon-close' })
         ),
         React.createElement(
           'button',
           { className: 'ide-diff-btn', onClick: handlePrevDiff, title: 'Previous Change' },
-          React.createElement('i', { className: 'fas fa-arrow-up' })
+          React.createElement('i', { className: 'codicon codicon-arrow-up' })
         ),
         React.createElement(
           'button',
           { className: 'ide-diff-btn', onClick: handleNextDiff, title: 'Next Change' },
-          React.createElement('i', { className: 'fas fa-arrow-down' })
+          React.createElement('i', { className: 'codicon codicon-arrow-down' })
         )
       )
     ),

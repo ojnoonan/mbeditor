@@ -3173,6 +3173,81 @@
     });
   }
 
+  // OpenAPI / Swagger files get schema-aware editing, detected by content (the
+  // first few KB), not filename. monaco-yaml and the schemas load lazily
+  // (window.loadOpenApi) on the first match. The schema is tied to the model's
+  // own URI, so every other JSON/YAML file is untouched.
+  var OPENAPI_HEAD_BYTES = 4096;
+  var OPENAPI_TOP_KEY = {
+    yaml: /^(openapi|swagger)\s*:\s*["']?(3\.[01]|2\.0)/m,
+    json: /^\s*"(openapi|swagger)"\s*:\s*"(3\.[01]|2\.0)/m
+  };
+
+  function openApiVersion(model) {
+    var re = OPENAPI_TOP_KEY[model.getLanguageId()];
+    var m = re && re.exec(model.getValue().slice(0, OPENAPI_HEAD_BYTES));
+    return m ? m[2] : null;
+  }
+
+  function registerOpenApi(monaco) {
+    var versions = {}; // model uri string -> '2.0' | '3.0' | '3.1'
+    var yamlApi = null;
+
+    function entries(api) {
+      return Object.keys(versions).map(function (uri) {
+        return { uri: 'mbeditor://openapi/' + versions[uri], fileMatch: [uri], schema: api.schemas[versions[uri]] };
+      });
+    }
+
+    function apply() {
+      window.loadOpenApi(function (api) {
+        var schemas = entries(api);
+        var json = monaco.json.jsonDefaults;
+        json.setDiagnosticsOptions(Object.assign({}, json.diagnosticsOptions, { validate: true, enableSchemaRequest: false, schemas: schemas }));
+        if (!yamlApi) {
+          // Prettier already formats YAML; a second formatter provider would fight it.
+          yamlApi = api.configureMonacoYaml(monaco, { enableSchemaRequest: false, format: { enable: false }, schemas: schemas });
+        } else {
+          yamlApi.update({ schemas: schemas });
+        }
+      });
+    }
+
+    function recheck(model) {
+      var uri = String(model.uri);
+      var version = openApiVersion(model);
+      if ((versions[uri] || null) === version) return;
+      if (version) versions[uri] = version; else delete versions[uri];
+      apply();
+    }
+
+    // Once loaded, monaco-yaml validates every YAML model; Rails YAML is often
+    // ERB-templated (database.yml), so keep its markers to OpenAPI files only.
+    monaco.editor.onDidChangeMarkers(function (uris) {
+      uris.forEach(function (u) {
+        if (versions[String(u)] || !monaco.editor.getModelMarkers({ resource: u, owner: 'yaml' }).length) return;
+        var m = monaco.editor.getModel(u);
+        if (m) monaco.editor.setModelMarkers(m, 'yaml', []);
+      });
+    });
+
+    monaco.editor.onDidCreateModel(function (model) {
+      var timer = null;
+      var onChange = model.onDidChangeContent(function () {
+        clearTimeout(timer);
+        timer = setTimeout(function () { if (!model.isDisposed()) recheck(model); }, 500);
+      });
+      var onLang = model.onDidChangeLanguage(function () { recheck(model); });
+      recheck(model);
+      model.onWillDispose(function () {
+        clearTimeout(timer);
+        onChange.dispose();
+        onLang.dispose();
+        if (versions[String(model.uri)]) { delete versions[String(model.uri)]; apply(); }
+      });
+    });
+  }
+
   function registerGlobalExtensions(monaco) {
     if (globalsRegistered) return;
     if (!monaco || !monaco.languages) return;
@@ -3182,6 +3257,7 @@
     registerJsProviders(monaco);
     registerRubyProviders(monaco);
     registerGenericProviders(monaco);
+    registerOpenApi(monaco);
   }
 
   window.MbeditorEditorPlugins = {

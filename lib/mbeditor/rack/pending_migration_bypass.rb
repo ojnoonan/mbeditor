@@ -32,7 +32,6 @@ module Mbeditor
     # The recorded message is what surfaces the warning banner, so the developer
     # is still told to migrate — they are just no longer prevented from working.
     class PendingMigrationBypass
-      DEFAULT_ASSET_PREFIX = "/assets"
       DEFAULT_CABLE_PATH = "/cable"
 
       def initialize(app, file_watcher: nil)
@@ -86,16 +85,13 @@ module Mbeditor
           error.is_a?(ActiveRecord::PendingMigrationError)
       end
 
-      # Everything the editor needs in order to load and function: its own mount
-      # and the assets its page pulls in. Asset requests are included because
-      # the shell is inert without them — and because serving a stylesheet has
-      # never depended on the schema being current.
+      # Everything the editor needs in order to load and function: its own mount,
+      # which includes the assets its page pulls in (AssetsController), and the
+      # cable.
       def editor_traffic?(env)
         path = "#{env["SCRIPT_NAME"]}#{env["PATH_INFO"]}"
         prefix = Mbeditor::MountPath.resolve
         return true if path == prefix || path.start_with?("#{prefix}/")
-
-        return true if path.start_with?("#{asset_prefix}/")
 
         # The cable carries presence, collaboration and file-change push. Left
         # blocked it 500s on every reconnect, and the client's status chips
@@ -109,15 +105,6 @@ module Mbeditor
           (configured.presence || DEFAULT_CABLE_PATH).to_s.chomp("/")
         rescue StandardError
           DEFAULT_CABLE_PATH
-        end
-      end
-
-      def asset_prefix
-        @asset_prefix ||= begin
-          configured = Rails.application.config.assets.prefix if Rails.application.config.respond_to?(:assets)
-          (configured.presence || DEFAULT_ASSET_PREFIX).to_s.chomp("/")
-        rescue StandardError
-          DEFAULT_ASSET_PREFIX
         end
       end
     end

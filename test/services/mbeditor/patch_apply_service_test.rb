@@ -278,6 +278,45 @@ module Mbeditor
       assert_equal before, File.mtime(File.join(@dir, "a.txt"))
     end
 
+    test "skipping patch 1 of a series does not break patch 2 once the queue is learned" do
+      base = (1..10).map { |n| "l#{n}\n" }.join
+      one = base.sub("l6\n", "L6\n")
+      two = one.sub("l8\n", "L8\n")
+      p1 = sandbox_diff(base, one)
+      p2 = sandbox_diff(one, two)
+      File.write(File.join(@dir, "a.txt"), base)
+      store(base)
+
+      svc = PatchApplyService.new(@dir)
+      assert_equal({ "a.txt" => "conflict" }, outcomes(svc.call(p2, check: true)))
+      2.times { [p2, p1].each { |p| svc.learn(p) } }
+      svc.learn(p1)
+      result = svc.call(p2, check: false)
+
+      assert result[:ok]
+      assert_equal({ "a.txt" => "merged" }, outcomes(result))
+      assert_equal base.sub("l8\n", "L8\n"), read("a.txt")
+    end
+
+    test "a learned base that overlaps local edits reports a conflict and leaves the file alone" do
+      base = (1..10).map { |n| "l#{n}\n" }.join
+      one = base.sub("l6\n", "L6\n")
+      two = one.sub("L6\n", "LL6\n")
+      p1 = sandbox_diff(base, one)
+      p2 = sandbox_diff(one, two)
+      File.write(File.join(@dir, "a.txt"), base.sub("l6\n", "mine\n"))
+      store(base)
+      svc = PatchApplyService.new(@dir)
+      svc.learn(p1)
+      svc.learn(p2)
+
+      result = svc.call(p2, check: true)
+
+      refute result[:ok]
+      assert_equal({ "a.txt" => "conflict" }, outcomes(result))
+      assert_equal base.sub("l6\n", "mine\n"), read("a.txt")
+    end
+
     test "a file edited elsewhere is 3-way merged against the stored base" do
       base = "one\ntwo\nthree\n"
       store(base)

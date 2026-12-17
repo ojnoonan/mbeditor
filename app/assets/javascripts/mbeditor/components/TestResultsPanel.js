@@ -17,11 +17,11 @@ var TestResultsPanel = function TestResultsPanel(_ref) {
   var error = result && result.error;
 
   var statusIcon = function statusIcon(status) {
-    if (status === 'pass') return React.createElement('i', { className: 'fas fa-check-circle', style: { color: '#4ec9b0', marginRight: '6px' } });
-    if (status === 'fail') return React.createElement('i', { className: 'fas fa-times-circle', style: { color: '#f14c4c', marginRight: '6px' } });
-    if (status === 'error') return React.createElement('i', { className: 'fas fa-exclamation-circle', style: { color: '#cca700', marginRight: '6px' } });
-    if (status === 'skip') return React.createElement('i', { className: 'fas fa-forward', style: { color: '#888', marginRight: '6px' } });
-    return React.createElement('i', { className: 'fas fa-circle', style: { color: '#888', marginRight: '6px' } });
+    if (status === 'pass') return React.createElement('i', { className: 'codicon codicon-pass', style: { color: '#4ec9b0', marginRight: '6px' } });
+    if (status === 'fail') return React.createElement('i', { className: 'codicon codicon-close', style: { color: '#f14c4c', marginRight: '6px' } });
+    if (status === 'error') return React.createElement('i', { className: 'codicon codicon-error', style: { color: '#cca700', marginRight: '6px' } });
+    if (status === 'skip') return React.createElement('i', { className: 'codicon codicon-debug-step-over', style: { color: '#888', marginRight: '6px' } });
+    return React.createElement('i', { className: 'codicon codicon-circle-filled', style: { color: '#888', marginRight: '6px' } });
   };
 
   return React.createElement(
@@ -33,7 +33,7 @@ var TestResultsPanel = function TestResultsPanel(_ref) {
       React.createElement(
         'div',
         { className: 'ide-file-history-title' },
-        React.createElement('i', { className: 'fas fa-flask' }),
+        React.createElement('i', { className: 'codicon codicon-beaker' }),
         React.createElement(
           'span',
           null,
@@ -55,7 +55,7 @@ var TestResultsPanel = function TestResultsPanel(_ref) {
             onClick: onRerun,
             title: 'Run Again'
           },
-          React.createElement('i', { className: 'fas fa-redo', style: { marginRight: '4px' } }),
+          React.createElement('i', { className: 'codicon codicon-redo', style: { marginRight: '4px' } }),
           'Run Again'
         ),
         onToggleInline && React.createElement(
@@ -65,7 +65,7 @@ var TestResultsPanel = function TestResultsPanel(_ref) {
             onClick: onToggleInline,
             title: showInline ? 'Hide inline markers' : 'Show inline markers'
           },
-          React.createElement('i', { className: 'fas fa-map-marker-alt' })
+          React.createElement('i', { className: 'codicon codicon-location' })
         ),
         onOpenTestFile && React.createElement(
           'button',
@@ -74,13 +74,13 @@ var TestResultsPanel = function TestResultsPanel(_ref) {
             onClick: onOpenTestFile,
             title: 'Open test file'
           },
-          React.createElement('i', { className: 'fas fa-external-link-alt', style: { marginRight: '4px' } }),
+          React.createElement('i', { className: 'codicon codicon-link-external', style: { marginRight: '4px' } }),
           'Open Test File'
         ),
         React.createElement(
           'button',
           { className: 'ide-icon-btn', onClick: onClose, title: 'Close Test Results' },
-          React.createElement('i', { className: 'fas fa-times' })
+          React.createElement('i', { className: 'codicon codicon-close' })
         )
       )
     ),
@@ -106,9 +106,9 @@ var TestResultsPanel = function TestResultsPanel(_ref) {
           'div',
           { style: { padding: '8px 12px', borderBottom: '1px solid #3c3c3c', fontSize: '12px', color: '#ccc', display: 'flex', gap: '12px', flexWrap: 'wrap' } },
           React.createElement('span', null, React.createElement('strong', null, summary.total), ' total'),
-          summary.passed > 0 && React.createElement('span', { style: { color: '#4ec9b0' } }, React.createElement('i', { className: 'fas fa-check-circle', style: { marginRight: '3px' } }), summary.passed, ' passed'),
-          summary.failed > 0 && React.createElement('span', { style: { color: '#f14c4c' } }, React.createElement('i', { className: 'fas fa-times-circle', style: { marginRight: '3px' } }), summary.failed, ' failed'),
-          summary.errored > 0 && React.createElement('span', { style: { color: '#cca700' } }, React.createElement('i', { className: 'fas fa-exclamation-circle', style: { marginRight: '3px' } }), summary.errored, ' errors'),
+          summary.passed > 0 && React.createElement('span', { style: { color: '#4ec9b0' } }, React.createElement('i', { className: 'codicon codicon-pass', style: { marginRight: '3px' } }), summary.passed, ' passed'),
+          summary.failed > 0 && React.createElement('span', { style: { color: '#f14c4c' } }, React.createElement('i', { className: 'codicon codicon-close', style: { marginRight: '3px' } }), summary.failed, ' failed'),
+          summary.errored > 0 && React.createElement('span', { style: { color: '#cca700' } }, React.createElement('i', { className: 'codicon codicon-error', style: { marginRight: '3px' } }), summary.errored, ' errors'),
           summary.skipped > 0 && React.createElement('span', { style: { color: '#888' } }, summary.skipped, ' skipped'),
           summary.duration != null && React.createElement('span', { style: { color: '#888' } }, summary.duration, 's'),
           result.cachedAt && React.createElement('span', { style: { color: '#666', marginLeft: 'auto', fontSize: '10px' } }, 'ran ', new Date(result.cachedAt).toLocaleTimeString())
