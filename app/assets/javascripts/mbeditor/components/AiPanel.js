@@ -355,6 +355,9 @@ var AiPanel = function AiPanel(_ref) {
   var _chip = React.useState({ busy: false, note: null });
   var chip = _chip[0];
   var setChip = _chip[1];
+  var _historyPop = React.useState(null);
+  var historyPop = _historyPop[0];
+  var setHistoryPop = _historyPop[1];
   var _modelPop = React.useState(null);
   var modelPop = _modelPop[0];
   var setModelPop = _modelPop[1];
@@ -925,15 +928,35 @@ var AiPanel = function AiPanel(_ref) {
   };
 
   var newThread = function () {
-    window.MbeditorDialogs.confirm({
-      title: 'Start a new thread?', confirmLabel: 'New thread', danger: true,
-      message: 'The messages and the patches in this thread are cleared. Applied changes stay in your files.'
-    }).then(function (ok) {
-      if (!ok) return;
-      setQueueAll([]);
-      setRounds([]);
+    axios.post(base + '/ai_threads', { rounds: rounds, queue: aiQueueWire(qRef.current) })["catch"](function () { /* the thread is cleared either way */ });
+    setQueueAll([]);
+    setRounds([]);
+    setCopiedId(null);
+    setResult({ text: '', error: false, busy: false });
+  };
+
+  var openHistory = function (e) {
+    var el = e.currentTarget;
+    if (historyPop) { setHistoryPop(null); return; }
+    var r = el.getBoundingClientRect();
+    setHistoryPop({ el: el, top: r.bottom + 4, right: window.innerWidth - r.right, threads: null });
+    var show = function (threads) { setHistoryPop(function (p) { return p && Object.assign({}, p, { threads: threads }); }); };
+    axios.get(base + '/ai_threads').then(function (resp) { show(resp.data.threads || []); }, function () { show([]); });
+  };
+
+  var restoreThread = function (id) {
+    setHistoryPop(null);
+    axios.post(base + '/ai_threads/' + id + '/restore', { rounds: rounds, queue: aiQueueWire(qRef.current) }).then(function (resp) {
+      setRounds(resp.data.rounds || []);
+      setQueueAll((resp.data.queue || []).map(aiRestoreEntry));
+      qRef.current.filter(unsettled).reduce(function (chain, e) {
+        return chain.then(function () { return checkEntry(e.id); });
+      }, Promise.resolve());
       setCopiedId(null);
       setResult({ text: '', error: false, busy: false });
+      setView('thread');
+    }, function () {
+      setResult({ text: 'Could not restore that thread.', error: true, busy: false });
     });
   };
 
@@ -1352,6 +1375,18 @@ var AiPanel = function AiPanel(_ref) {
         type: 'button', className: 'ide-icon-btn', 'aria-pressed': view === 'files', 'aria-label': 'Files in the bundle', title: 'Files in the bundle',
         onClick: function () { setView(view === 'files' ? 'thread' : 'files'); }
       }, h('i', { className: 'codicon codicon-list-tree', 'aria-hidden': 'true' })),
+      h('button', {
+        type: 'button', className: 'ide-icon-btn', 'aria-label': 'Thread history', title: 'Thread history', onClick: openHistory
+      }, h('i', { className: 'codicon codicon-history', 'aria-hidden': 'true' })),
+      historyPop && h(window.Popover, {
+        className: 'ai-model-pop ai-history-pop', source: historyPop.el, style: { top: historyPop.top, right: historyPop.right }, onDismiss: function () { setHistoryPop(null); }
+      }, historyPop.threads === null ? h('div', { className: 'ai-hint' }, 'Loading...')
+        : historyPop.threads.length === 0 ? h('div', { className: 'ai-hint' }, 'No earlier threads on this branch.')
+        : historyPop.threads.map(function (t) {
+          return h('button', { key: t.id, type: 'button', className: 'ai-history-row', onClick: function () { restoreThread(t.id); } },
+            h('span', { className: 'ai-history-title' }, t.title),
+            h('span', { className: 'ai-hint' }, new Date(t.savedAt).toLocaleString() + ' · ' + t.rounds + (t.rounds === 1 ? ' message' : ' messages')));
+        })),
       h('button', {
         type: 'button', className: 'ide-icon-btn', disabled: !rounds.length && !queue.length, 'aria-label': 'New thread', title: 'New thread', onClick: newThread
       }, h('i', { className: 'codicon codicon-add', 'aria-hidden': 'true' })),

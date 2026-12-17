@@ -143,7 +143,54 @@ module Mbeditor
       nil
     end
 
+    # Archived threads, newest last on disk, filed by git branch.
+    AI_THREADS_PER_BRANCH = 20
+
+    def list_ai_threads(branch)
+      read_ai_threads.select { |t| t["branch"] == branch }.reverse.map do |t|
+        { "id" => t["id"], "title" => t["title"], "savedAt" => t["savedAt"], "rounds" => t["rounds"].size }
+      end
+    end
+
+    def archive_ai_thread(branch, rounds, queue)
+      return if rounds.empty? && queue.empty?
+      file = locked_json_file(ai_threads_path)
+      file.with_lock do
+        threads = read_ai_threads
+        title = rounds.first && rounds.first["task"].to_s[0, 80]
+        threads << { "id" => SecureRandom.hex(8), "branch" => branch, "title" => title.presence || "Untitled",
+                     "savedAt" => Time.now.utc.iso8601, "rounds" => rounds, "queue" => queue }
+        keep = threads.select { |t| t["branch"] == branch }.last(AI_THREADS_PER_BRANCH)
+        threads = threads.reject { |t| t["branch"] == branch } + keep
+        payload = { "threads" => threads }.to_json
+        raise PayloadTooLargeError, "Thread archive too large" if payload.bytesize > STATE_MAX_BYTES
+        file.write(payload)
+      end
+      nil
+    end
+
+    def take_ai_thread(id)
+      file = locked_json_file(ai_threads_path)
+      file.with_lock do
+        threads = read_ai_threads
+        found = threads.find { |t| t["id"] == id }
+        file.write({ "threads" => threads - [found] }.to_json) if found
+        found
+      end
+    end
+
     private
+
+    def read_ai_threads
+      threads = locked_json_file(ai_threads_path).read["threads"]
+      threads.is_a?(Array) ? threads : []
+    rescue JSON::ParserError, Errno::ENOENT
+      []
+    end
+
+    def ai_threads_path
+      @root.join("tmp", "mbeditor_ai_threads.json")
+    end
 
     def ai_thread_path
       @root.join("tmp", "mbeditor_ai_thread.json")

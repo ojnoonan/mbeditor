@@ -51,6 +51,21 @@ module Mbeditor
       assert_selector ".ai-message", text: "TASK: Rename A", wait: 10
     end
 
+    test "New thread archives the thread under the branch and Thread history brings it back" do
+      system("git", "-C", @workspace, "init", "-q", "-b", "main", exception: true)
+      system("git", "-C", @workspace, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init", exception: true)
+      open_panel
+      find(".ai-composer textarea").send_keys("Rename A", :enter)
+      assert_selector ".ai-message", text: "TASK: Rename A"
+
+      find("button[aria-label='New thread']").click
+      assert_no_selector ".ai-bubble-user"
+
+      find("button[aria-label='Thread history']").click
+      find(".ai-history-row", text: "Rename A").click
+      assert_selector ".ai-message", text: "TASK: Rename A"
+    end
+
     test "@ picks a workspace file as a reference that goes into the message" do
       open_panel
       composer = find(".ai-composer textarea")

@@ -231,6 +231,36 @@ module Mbeditor
       assert_equal [], JSON.parse(response.body)["rounds"]
     end
 
+    test "ai_threads archives the thread, lists it, and restores it while archiving the current one" do
+      hdr = { "X-Mbeditor-Client" => "1" }
+      entry = { name: "fix", patch: PATCH, status: "pending", junk: 1 }
+      post "/mbeditor/ai_threads", params: { rounds: [], queue: [] }, as: :json, headers: hdr
+      get "/mbeditor/ai_threads"
+      assert_equal [], JSON.parse(response.body)["threads"]
+
+      post "/mbeditor/ai_threads", params: { rounds: [{ id: "r1", task: "First", refs: [] }], queue: [entry] }, as: :json, headers: hdr
+      assert_response :success
+      get "/mbeditor/ai_threads"
+      first = JSON.parse(response.body)["threads"].first
+      assert_equal %w[id rounds savedAt title], first.keys.sort
+      assert_equal "First", first["title"]
+
+      post "/mbeditor/ai_threads/#{first['id']}/restore", params: { rounds: [{ id: "r2", task: "Second", refs: [] }], queue: [] }, as: :json, headers: hdr
+      assert_response :success
+      body = JSON.parse(response.body)
+      assert_equal "First", body["rounds"].first["task"]
+      assert_equal [{ "name" => "fix", "patch" => PATCH, "status" => "pending" }], body["queue"]
+      get "/mbeditor/ai_threads"
+      assert_equal ["Second"], JSON.parse(response.body)["threads"].map { |t| t["title"] }
+
+      post "/mbeditor/ai_threads/#{first['id']}/restore", params: { rounds: [], queue: [] }, as: :json, headers: hdr
+      assert_response :not_found
+      post "/mbeditor/ai_threads/nope/restore", params: { rounds: [], queue: [] }, as: :json, headers: hdr
+      assert_response :not_found
+      post "/mbeditor/ai_threads", params: { rounds: "x", queue: [] }, as: :json, headers: hdr
+      assert_response :unprocessable_content
+    end
+
     test "ai_thread keeps element refs with whitelisted, capped fields" do
       ref = { type: "element", selector: "div.row > button.cancel", text: "x" * 200, template: "app/views/o/_row.html.erb",
               onclick: "evil", components: [{ name: "CancelButton", path: "app/c.js", line: 3, bundle: "ux", extra: 1 },
