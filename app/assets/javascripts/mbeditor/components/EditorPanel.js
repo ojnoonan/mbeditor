@@ -751,7 +751,7 @@ var EditorPanel = function EditorPanel(_ref) {
     if (tab.truncated || tab.readOnly) {
       editor.updateOptions({ readOnly: true });
     }
-    setEditorReady(true);
+    setEditorReady(editor); // the instance, not true: a rebuild (collaboration arriving) must re-run the effects keyed on it
 
     // Stash the workspace-relative path on the model so code-action providers
     // can identify which file they are operating on without needing React state.
@@ -1487,7 +1487,7 @@ var EditorPanel = function EditorPanel(_ref) {
     }, 50);
 
     return function () { clearTimeout(timer); };
-  }, [tab.gotoLine, tab.gotoCol, tab.gotoEndCol, tab.content, tab.loading]);
+  }, [tab.gotoLine, tab.gotoCol, tab.gotoEndCol, tab.content, tab.loading, editorReady]);
 
   // Take keyboard focus when the opener asked for it (TabManager.requestFocus):
   // once the content has loaded and the Monaco instance exists. Until then

@@ -280,6 +280,17 @@ A *broken route* is recoverable in the browser; a *failed boot* is not. If the a
 
 **Turning it off.** Set `config.resilient_routing = false` as an escape hatch (e.g. to debug a middleware-ordering conflict). With the flag off, no mbeditor middleware is inserted and the private route set is never built; mbeditor is then served only through the normal mount and shares the fate of a broken `config/routes.rb`.
 
+## Opening a file from another page
+
+`/mbeditor?file=app/models/user.rb&line=12&column=3` opens a file at a line; the path is relative to the workspace. `Mbeditor.file_url(path, line:, column:)` builds that URL from an absolute path, and returns `nil` when the editor is not served in this environment or the file is outside the workspace.
+
+A page of the host app can also use an editor that is already open, over `new BroadcastChannel("mbeditor")`:
+
+1. Post `{ type: "find", id, path }`. Every open editor answers `{ type: "editor", id, editor, name, hasFile, visible, focusedAt }`.
+2. Post `{ type: "open", editor, path, line, column }` with the `editor` you picked.
+
+react-manifest-rails' development error panel does this for its "Open in mbeditor" link.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |

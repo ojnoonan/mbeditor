@@ -2374,6 +2374,46 @@ var MbeditorApp = function MbeditorApp() {
     setQuickOpen(false);
   };
 
+  // Other pages of the host app (react-manifest-rails' error overlay) can open a file here: with
+  // ?file=&line=&column= in a new browser tab, or over a BroadcastChannel when an editor is already open.
+  // "find" is answered by every open editor, so the asker can pick one; "open" is for the one it picked.
+  useEffect(function () {
+    if (!sessionRestored) return undefined;
+    var paneWith = function (path) {
+      return EditorStore.getState().panes.find(function (p) { return p.tabs.some(function (t) { return t.path === path; }); });
+    };
+    var open = function (path, line, column) {
+      if (typeof path !== 'string' || !path) return;
+      var pane = paneWith(path);
+      setShowModelGraphView(false);
+      setShowLiveSiteView(false);
+      TabManager.openTab(path, path.split('/').pop(), Number(line) || null, pane && pane.id, false, Number(column) || null);
+    };
+
+    var params = new URLSearchParams(window.location.search);
+    if (params.get('file')) {
+      open(params.get('file'), params.get('line'), params.get('column'));
+      window.history.replaceState(null, '', window.location.pathname); // a reload restores the session instead
+    }
+
+    if (!window.BroadcastChannel) return undefined;
+    var self = String(Math.random());
+    var focusedAt = document.hasFocus() ? Date.now() : 0;
+    var onFocus = function () { focusedAt = Date.now(); };
+    var channel = new BroadcastChannel('mbeditor');
+    channel.onmessage = function (e) {
+      var msg = e.data || {};
+      if (msg.type === 'find') {
+        channel.postMessage({ type: 'editor', id: msg.id, editor: self, name: window.name, hasFile: !!paneWith(msg.path),
+                              visible: document.visibilityState === 'visible', focusedAt: focusedAt });
+      } else if (msg.type === 'open' && msg.editor === self) {
+        open(msg.path, msg.line, msg.column);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return function () { channel.close(); window.removeEventListener('focus', onFocus); };
+  }, [sessionRestored]);
+
   // Single-click in explorer: soft (preview) open — replaces any existing soft tab
   var handleSoftOpenFile = function handleSoftOpenFile(path, name) {
     TabManager.openTab(path, name, null, null, true);
